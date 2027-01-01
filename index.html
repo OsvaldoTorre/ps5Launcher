@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' https://media-cdn.epicgames.com; img-src 'self' data: file: https:; media-src 'self' file: https://cdn.cloudflare.steamstatic.com https://media-cdn.epicgames.com; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' https://media-cdn.epicgames.com; img-src 'self' data: file: https:; media-src 'self' file: https://cdn.cloudflare.steamstatic.com https://media-cdn.epicgames.com https://wwwmarketing.scdn.co; frame-src https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'">
   <title>Launcher</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -10,6 +10,10 @@
   <div id="bg">
     <div class="layer"></div><div class="layer"></div>
     <video id="system-hero-video" muted loop playsinline aria-hidden="true"></video>
+    <div id="media-trailer" aria-hidden="true">
+      <video id="media-trailer-video" muted loop playsinline preload="none"></video>
+      <iframe id="media-trailer-frame" title="" tabindex="-1" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    </div>
   </div>
   <div id="shade"></div>
 
@@ -310,6 +314,24 @@
       <h2>Biblioteca de apps</h2>
     </div>
     <div id="all-apps-grid"></div>
+  </section>
+
+  <section id="tv-guide" aria-label="Canales de TV" hidden>
+    <div class="tv-head">
+      <button class="ico back" id="tv-back" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+      <h2>Canales de TV</h2>
+      <span class="tv-live-now">EN VIVO</span>
+    </div>
+    <p class="tv-sub">Canales gratis por internet, tipo LG Channels. Cada servicio abre su web oficial dentro del launcher, con mando adaptado.</p>
+    <div class="tv-body">
+      <div id="tv-list" aria-label="Guía de servicios de canales"></div>
+      <aside id="tv-preview" aria-live="polite">
+        <div id="tv-preview-num"></div>
+        <h3 id="tv-preview-name"></h3>
+        <p id="tv-preview-desc"></p>
+        <p class="tv-preview-note">Gratis con anuncios · web oficial · mantén ○ para volver</p>
+      </aside>
+    </div>
   </section>
 
   <section id="control-center" aria-label="Centro de control" hidden>

@@ -323,14 +323,15 @@
 
   // ---------- Media (como PS5) ----------
   const MEDIA_APPS = [
-    { id: 'youtube', image: 'assets/media/youtube.svg', backdrop: 'assets/media/youtube-backdrop.svg', name: 'YouTube', glyph: '▶', desc: 'Versión de TV, como en consola: navega con mando o teclado y mantén ○ para volver.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
-    { id: 'netflix', image: 'assets/media/netflix.svg', backdrop: 'assets/media/netflix-backdrop.svg', name: 'Netflix', glyph: 'N', desc: 'Series y películas a pantalla completa, con mando adaptado: mantén ○ para volver.', colors: ['#b00610', '#3d050a', '#0d0203'] },
-    { id: 'disney', image: 'assets/media/disney.svg', backdrop: 'assets/media/disney-backdrop.svg', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars a pantalla completa, con mando adaptado.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
-    { id: 'prime', image: 'assets/media/prime.svg', backdrop: 'assets/media/prime-backdrop.svg', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon a pantalla completa, con mando adaptado.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
-    { id: 'max', image: 'assets/media/max.svg', backdrop: 'assets/media/max-backdrop.svg', name: 'Max', glyph: 'M', desc: 'HBO, Warner y DC a pantalla completa, con mando adaptado.', colors: ['#002be7', '#00125c', '#01041c'] },
-    { id: 'spotify', image: 'assets/media/spotify.svg', backdrop: 'assets/media/spotify-backdrop.svg', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas a pantalla completa, con mando adaptado.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
-    { id: 'twitch', image: 'assets/media/twitch.svg', backdrop: 'assets/media/twitch-backdrop.svg', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos a pantalla completa, con mando adaptado.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
-    { id: 'crunchyroll', image: 'assets/media/crunchyroll.svg', backdrop: 'assets/media/crunchyroll-backdrop.svg', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming a pantalla completa, con mando adaptado.', colors: ['#f47521', '#8a3d08', '#180b02'] },
+    { id: 'youtube', image: 'assets/media/youtube.svg', backdrop: 'https://i.ytimg.com/vi/qediav063xQ/maxresdefault.jpg', trailer: 'qediav063xQ', name: 'YouTube', glyph: '▶', desc: 'Versión de TV, como en consola: navega con mando o teclado y mantén ○ para volver.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
+    { id: 'netflix', image: 'assets/media/netflix.svg', backdrop: 'https://i.ytimg.com/vi/0afzkLHTUK8/maxresdefault.jpg', trailer: '0afzkLHTUK8', name: 'Netflix', glyph: 'N', desc: 'Series y películas a pantalla completa, con mando adaptado: mantén ○ para volver.', colors: ['#b00610', '#3d050a', '#0d0203'] },
+    { id: 'disney', image: 'assets/media/disney.svg', backdrop: 'https://i.ytimg.com/vi/bjjXPpC-z-Y/hqdefault.jpg', trailer: 'bjjXPpC-z-Y', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars a pantalla completa, con mando adaptado.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
+    { id: 'prime', image: 'assets/media/prime.svg', backdrop: 'https://i.ytimg.com/vi/_9TuOVOLWao/maxresdefault.jpg', trailer: '_9TuOVOLWao', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon a pantalla completa, con mando adaptado.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
+    { id: 'max', image: 'assets/media/max.svg', backdrop: 'https://i.ytimg.com/vi/yWuBHh7HMag/maxresdefault.jpg', trailer: 'yWuBHh7HMag', name: 'Max', glyph: 'M', desc: 'HBO, Warner y DC a pantalla completa, con mando adaptado.', colors: ['#002be7', '#00125c', '#01041c'] },
+    { id: 'spotify', image: 'assets/media/spotify.svg', backdrop: 'https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/ae/74/14/ae741448-70e1-967b-c21f-f719504f2aa9/IOS_-_6.9_U201d_-_S01_-_ES_U0028MX_U0029.png/1290x2796bb.jpg', trailerVideo: 'https://wwwmarketing.scdn.co/video/voyager/latam/HERO_16x9.mp4', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas a pantalla completa, con mando adaptado.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
+    { id: 'twitch', image: 'assets/media/twitch.svg', backdrop: 'https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/25/e8/da/25e8da85-983d-9351-a5a0-b181e3ad2302/09877e3e-6ec3-40b5-bc39-d176f19f88fb_01-1242x2208.jpg/1242x2208bb.jpg', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos a pantalla completa, con mando adaptado.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
+    { id: 'crunchyroll', image: 'assets/media/crunchyroll.svg', backdrop: 'https://i.ytimg.com/vi/AqlToAc9WMw/maxresdefault.jpg', trailer: 'AqlToAc9WMw', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming a pantalla completa, con mando adaptado.', colors: ['#f47521', '#8a3d08', '#180b02'] },
+    { id: 'tv', image: 'assets/media/tv.svg', backdrop: 'assets/media/tv-backdrop.svg', name: 'Canales de TV', glyph: 'TV', desc: 'Canales gratis por internet, tipo LG Channels: guía con mando y servicios oficiales.', colors: ['#0ea5b7', '#075e6b', '#02141a'], guide: true },
     { id: 'videos', image: 'assets/media/videos.svg', backdrop: 'assets/media/videos-backdrop.svg', name: 'Videos', glyph: '▣', desc: 'Los videos guardados en esta PC.', colors: ['#5668d8', '#173d66', '#070a14'], folder: 'videos' },
     { id: 'music', image: 'assets/media/music.svg', backdrop: 'assets/media/music-backdrop.svg', name: 'Música', glyph: '♪', desc: 'La música guardada en esta PC.', colors: ['#c2187a', '#5c0d3d', '#14040d'], folder: 'music' },
     { id: 'pictures', image: 'assets/media/pictures.svg', backdrop: 'assets/media/pictures-backdrop.svg', name: 'Capturas y fotos', glyph: '▦', desc: 'Tus capturas e imágenes.', colors: ['#0e9f8a', '#075c50', '#02140f'], folder: 'pictures' }
@@ -365,7 +366,49 @@
   });
   mediaRow.append(allAppsTile);
   mediaTiles.push(allAppsTile);
+  // Fondo de Media como en consola: trailer/promocional oficial de la plataforma
+  // en bucle y silenciado; el logo queda solo en el icono. Sin trailer usable
+  // (Twitch, Canales de TV, carpetas locales) el fondo es su imagen promocional.
+  const mediaTrailerVideo = $('#media-trailer-video');
+  const mediaTrailerFrame = $('#media-trailer-frame');
+  let mediaTrailerTimer = null, mediaTrailerKey = '';
+  const reducedMotionNow = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+    || localStorage.getItem('reduceMotion') === 'on';
+  function stopMediaTrailer() {
+    clearTimeout(mediaTrailerTimer); mediaTrailerTimer = null; mediaTrailerKey = '';
+    document.body.dataset.mediaTrailer = 'off';
+    mediaTrailerVideo.pause(); mediaTrailerVideo.removeAttribute('src'); mediaTrailerVideo.load();
+    mediaTrailerFrame.removeAttribute('src');
+  }
+  function startMediaTrailer(app) {
+    if (!app || (!app.trailer && !app.trailerVideo) || tab !== 'media' || reducedMotionNow()) {
+      stopMediaTrailer(); return;
+    }
+    if (mediaTrailerKey === app.id) return; // ya viene o ya suena: no recargar al moverte
+    stopMediaTrailer();
+    mediaTrailerKey = app.id;
+    mediaTrailerTimer = setTimeout(() => {
+      if (tab !== 'media' || mediaTrailerKey !== app.id || reducedMotionNow()) return;
+      if (app.trailerVideo) {
+        mediaTrailerVideo.src = app.trailerVideo;
+        mediaTrailerVideo.play().then(() => {
+          if (mediaTrailerKey === app.id) document.body.dataset.mediaTrailer = 'on';
+        }).catch(() => { document.body.dataset.mediaTrailer = 'off'; });
+      } else {
+        mediaTrailerFrame.onload = () => {
+          if (mediaTrailerKey === app.id) document.body.dataset.mediaTrailer = 'on';
+        };
+        mediaTrailerFrame.src = 'https://www.youtube-nocookie.com/embed/' + app.trailer
+          + '?autoplay=1&mute=1&controls=0&loop=1&playlist=' + app.trailer
+          + '&playsinline=1&rel=0&modestbranding=1&disablekb=1&iv_load_policy=3&fs=0';
+      }
+    }, 650);
+  }
+  mediaTrailerVideo.addEventListener('error', () => { document.body.dataset.mediaTrailer = 'off'; });
+  addEventListener('focus', () => { if (tab === 'media' && $('#settings').hidden && $('#search').hidden && $('#all-apps').hidden) renderMedia(); });
   async function openMediaApp(app) {
+    stopMediaTrailer();
+    if (app.guide) { openTvGuide(); return; }
     toast(`Abriendo ${app.name}…`);
     const r = app.folder ? await window.api.openMediaFolder(app.folder) : await window.api.openMediaApp(app.id);
     if (!r.ok) toast(r.error || 'No se pudo abrir.');
@@ -386,6 +429,7 @@
     setBackground(app.backdrop
       ? `linear-gradient(90deg, rgba(3,5,10,.58), rgba(3,5,10,.08) 58%, rgba(3,5,10,.34)), url("${app.backdrop}") center/cover no-repeat, linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`
       : `radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
+    startMediaTrailer(mediaIdx < MEDIA_APPS.length ? app : null);
     $('#media-title').textContent = app.name;
     $('#media-title').classList.toggle('long', app.name.length > 14);
     $('#media-desc').textContent = app.folder && mediaCounts[app.folder] != null
@@ -608,6 +652,7 @@
       void document.body.offsetWidth;
       document.body.classList.add('section-enter');
     }
+    if (name !== 'media') stopMediaTrailer();
     tab = name; document.body.dataset.tab = name;
     if (name === 'games' || name === 'media') mainTabIdx = name === 'games' ? 0 : 1;
     if (name === 'games') zone = 'row';
@@ -1559,6 +1604,7 @@
       if (step) overlayIdx = clamp(overlayIdx + step, 0, overlayFocus.length - 1);
     }
     paintOverlayFocus();
+    if (overlay === 'tvguide') paintTvPreview();
     playScrollSound();
   }
   function activateOverlay() {
@@ -1592,13 +1638,16 @@
     $('#settings').hidden = true;
     $('#detail').hidden = true;
     $('#all-apps').hidden = true;
+    $('#tv-guide').hidden = true;
     $('#control-center').hidden = true;
     ccPanel = null;
     overlay = null;
     overlayFocus = [];
     if (document.activeElement) document.activeElement.blur();
+    if (tab === 'media') renderMedia();
   }
   function openProfile(tabName) {
+    stopMediaTrailer();
     if (tabName) profileTab = tabName;
     renderProfile();
     $('#profile').hidden = false;
@@ -1778,6 +1827,7 @@
     paintOverlayFocus();
   }
   function openSearch() {
+    stopMediaTrailer();
     $('#search').hidden = false;
     $('#search-input').value = '';
     renderSearchResults();
@@ -2088,6 +2138,7 @@
           reduceMotion = !reduceMotion;
           localStorage.setItem('reduceMotion', reduceMotion ? 'on' : 'off');
           document.body.classList.toggle('reduce-motion', reduceMotion);
+          if (reduceMotion) stopMediaTrailer();
           paintSettings();
         }),
         row('Sonidos del launcher', 'Sonidos al moverte, aceptar y volver.', launcherSounds ? 'Activados' : 'Desactivados', () => {
@@ -2251,6 +2302,7 @@
     playScrollSound();
   }
   async function openSettings(catId) {
+    stopMediaTrailer();
     $('#settings').hidden = false;
     overlay = 'settings';
     overlayFocus = [];
@@ -2321,6 +2373,7 @@
 
   // ---------- Todas las apps de media, cuadrícula como el video ----------
   function openAllApps() {
+    stopMediaTrailer();
     const grid = $('#all-apps-grid');
     grid.replaceChildren();
     MEDIA_APPS.forEach(app => {
@@ -2339,6 +2392,53 @@
     paintOverlayFocus();
   }
   $('#all-apps-back').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+
+  // ---------- Canales de TV, guía tipo LG Channels ----------
+  // Solo servicios oficiales, gratuitos y legales en México; cada uno
+  // abre su web oficial en vivo dentro del launcher (main.js), con
+  // mando adaptado y sesión separada por usuario. Sin listas piratas.
+  const TV_SERVICES = [
+    { id: 'tv-pluto', num: '101', name: 'Pluto TV', desc: 'Canales temáticos de cine, series, novelas, noticias, deportes y anime, con su guía en vivo.' },
+    { id: 'tv-vix', num: '102', name: 'ViX', desc: 'Más de 100 canales en español: novelas, películas, noticias 24/7 y deportes.' },
+    { id: 'tv-tubi', num: '103', name: 'Tubi', desc: 'Canales en vivo y películas gratis con anuncios.' },
+    { id: 'tv-plex', num: '104', name: 'Plex', desc: 'TV en vivo gratis con guía de canales.' },
+    { id: 'tv-canela', num: '105', name: 'Canela.TV', desc: 'Canales en español: novelas, música, deportes, noticias y niños.' }
+  ];
+  function paintTvPreview() {
+    const svc = TV_SERVICES[Math.min(overlayIdx, TV_SERVICES.length - 1)];
+    if (!svc) return;
+    $('#tv-preview-num').textContent = 'CANAL ' + svc.num;
+    $('#tv-preview-name').textContent = svc.name;
+    $('#tv-preview-desc').textContent = svc.desc;
+  }
+  function openTvGuide() {
+    const list = $('#tv-list');
+    list.replaceChildren();
+    TV_SERVICES.forEach((svc, i) => {
+      const row = el('button', 'tv-row');
+      const main = el('span', 'tv-row-main');
+      main.append(el('span', 'tv-row-name', svc.name), el('div', 'tv-row-desc', svc.desc));
+      row.append(el('span', 'tv-num', svc.num), main, el('span', 'tv-badge', 'EN VIVO'), el('span', 'tv-go', '›'));
+      row.addEventListener('mousemove', () => {
+        if (overlay !== 'tvguide') return;
+        overlayIdx = i; paintOverlayFocus(); paintTvPreview();
+      });
+      row.addEventListener('click', async () => {
+        toast(`Abriendo ${svc.name} en vivo…`);
+        const r = await window.api.openMediaApp(svc.id);
+        if (!r.ok) toast(r.error || 'No se pudo abrir.');
+      });
+      list.append(row);
+    });
+    $('#all-apps').hidden = true;
+    $('#tv-guide').hidden = false;
+    overlay = 'tvguide';
+    overlayFocus = [...list.querySelectorAll('.tv-row'), $('#tv-back')];
+    overlayIdx = 0;
+    paintOverlayFocus();
+    paintTvPreview();
+  }
+  $('#tv-back').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
 
   // ---------- Centro de control, como el video (botón guía / Inicio) ----------
   let ccPanel = null;
@@ -2459,6 +2559,7 @@
     }
   }
   function openControlCenter(panelName) {
+    stopMediaTrailer();
     if (overlay === 'cc') { closeOverlay(); return; }
     ccPanel = panelName || null;
     $('#control-center').hidden = false;

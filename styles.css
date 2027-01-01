@@ -18,6 +18,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 #system-hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;
   transition:opacity .8s ease;pointer-events:none}
 body[data-system-video="on"] #system-hero-video{opacity:.52}
+/* Fondo de Media: trailer oficial de la plataforma en bucle, silenciado */
+#media-trailer{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity .8s ease;pointer-events:none}
+body[data-media-trailer="on"] #media-trailer{opacity:.66}
+#media-trailer-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#media-trailer-frame{position:absolute;left:50%;top:50%;width:1540px;height:866px;border:0;
+  transform:translate(-50%,-50%);pointer-events:none;background:#000}
+@media(prefers-reduced-motion:reduce){#media-trailer{display:none}}
 #bg-video{position:absolute;left:600px;top:-310px;width:560px;height:315px;object-fit:cover;
   border:1px solid rgba(255,255,255,.2);border-radius:18px;background:#080a0f;
   box-shadow:0 18px 48px rgba(0,0,0,.48);opacity:0;visibility:hidden;transition:opacity .8s ease}
@@ -858,6 +865,38 @@ body.reduce-motion #ambient-particles{display:none}
 .all-app:hover{transform:translateY(-3px)}
 .all-app.focused{transform:translateY(-3px) scale(1.04)}
 .all-app.focused .all-app-tile{box-shadow:0 0 0 2.5px #fff,0 16px 40px rgba(0,0,0,.55)}
+/* Canales de TV: guía tipo LG Channels */
+#tv-guide{position:absolute;inset:0;z-index:26;padding:34px 52px;
+  background:radial-gradient(ellipse 58% 50% at 82% 0%,rgba(14,165,183,.3),transparent 70%),linear-gradient(165deg,#0a1a22,#04080c 62%)}
+#tv-guide[hidden]{display:none!important}
+.tv-head{display:flex;align-items:center;gap:16px}
+.tv-head h2{font-size:28px;font-weight:300}
+.tv-live-now{font-size:12px;font-weight:600;letter-spacing:1.6px;color:#fff;background:#d81f2a;
+  border-radius:6px;padding:4px 9px}
+.tv-sub{margin-top:10px;font-size:15px;font-weight:300;color:rgba(255,255,255,.72);max-width:760px;line-height:1.45}
+.tv-body{display:flex;gap:34px;margin-top:30px;align-items:flex-start}
+#tv-list{flex:1.5;display:flex;flex-direction:column;gap:12px}
+.tv-row{display:flex;align-items:center;gap:20px;width:100%;text-align:left;padding:20px 24px;border-radius:16px;
+  background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09);
+  transition:transform .2s,background .2s,box-shadow .2s}
+.tv-row:hover{background:rgba(255,255,255,.1)}
+.tv-row.focused{background:rgba(14,165,183,.24);transform:scale(1.015);
+  box-shadow:0 0 0 2px #fff,0 16px 40px rgba(0,0,0,.5)}
+.tv-num{font-size:22px;font-weight:600;color:#5fd7e6;min-width:58px}
+.tv-row-main{flex:1;min-width:0}
+.tv-row-name{font-size:21px;font-weight:400}
+.tv-row-desc{margin-top:3px;font-size:14px;font-weight:300;color:rgba(255,255,255,.7);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-badge{font-size:11px;font-weight:600;letter-spacing:1.4px;color:#fff;background:#d81f2a;
+  border-radius:5px;padding:3px 7px}
+.tv-go{font-size:26px;color:rgba(255,255,255,.65)}
+#tv-preview{flex:1;padding:30px 32px;border-radius:20px;min-height:340px;
+  background:linear-gradient(150deg,rgba(14,165,183,.3),rgba(255,255,255,.05) 62%);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 18px 44px rgba(0,0,0,.45)}
+#tv-preview-num{font-size:15px;font-weight:600;letter-spacing:2px;color:#5fd7e6}
+#tv-preview-name{margin-top:10px;font-size:40px;font-weight:300;line-height:1.1}
+#tv-preview-desc{margin-top:16px;font-size:17px;font-weight:300;line-height:1.55;color:rgba(255,255,255,.85)}
+.tv-preview-note{margin-top:26px;font-size:13px;font-weight:300;color:rgba(255,255,255,.6)}
 /* Centro de control inferior, como el video */
 #control-center{position:absolute;left:0;right:0;bottom:0;z-index:40;padding:22px 52px 18px;
   background:linear-gradient(180deg,transparent,rgba(4,6,12,.72) 26%,rgba(4,6,12,.94));

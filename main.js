@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, screen, net } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -239,6 +239,14 @@ function createWindow() {
     }
   });
   win.setMenuBarVisibility(false);
+  // Los trailers de Media van incrustados desde YouTube; sin Referer el embed
+  // se bloquea al cargar el launcher desde archivo local.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['https://www.youtube-nocookie.com/embed/*'] },
+    (details, callback) => {
+      details.requestHeaders.Referer = 'https://ps5launcher.local/';
+      callback({ requestHeaders: details.requestHeaders });
+    });
   win.once('ready-to-show', () => {
     if (process.argv.includes('--fullscreen')) win.setFullScreen(true);
     win.show();
@@ -696,7 +704,15 @@ const MEDIA_APPS = {
   max: { name: 'Max', url: 'https://www.max.com/' },
   spotify: { name: 'Spotify', url: 'https://open.spotify.com/' },
   twitch: { name: 'Twitch', url: 'https://www.twitch.tv/' },
-  crunchyroll: { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/' }
+  crunchyroll: { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/' },
+  // Canales de TV gratis y legales (guía tipo LG Channels en Media):
+  // cada servicio abre su web oficial en vivo dentro del launcher,
+  // con mando adaptado y sesión separada por usuario. Sin listas piratas.
+  'tv-pluto': { name: 'Pluto TV en vivo', url: 'https://pluto.tv/latam/live-tv' },
+  'tv-vix': { name: 'ViX canales en vivo', url: 'https://vix.com/es/canales' },
+  'tv-tubi': { name: 'Tubi en vivo', url: 'https://tubitv.com/live' },
+  'tv-plex': { name: 'Plex TV en vivo', url: 'https://watch.plex.tv/live-tv' },
+  'tv-canela': { name: 'Canela.TV en vivo', url: 'https://www.canela.tv/' }
 };
 const mediaWins = new Map(); // id -> BrowserWindow
 function openMediaAppWindow(parent, id) {
