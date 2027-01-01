@@ -66,7 +66,7 @@ function hydrateUser(u) {
     customized: !!u.customized, createdAt: u.createdAt || 0,
     played: u.played && typeof u.played === 'object' ? u.played : {},
     manualGames: Array.isArray(u.manualGames) ? u.manualGames : [],
-    // Cuenta elegida para juegos que están en varias cuentas/plataformas.
+    // Plataforma elegida para juegos que están en varias plataformas.
     gameOwners: u.gameOwners && typeof u.gameOwners === 'object' ? u.gameOwners : {}
   };
 }
@@ -167,12 +167,12 @@ async function loadGames(force) {
       hero: m.heroPath && fs.existsSync(m.heroPath) ? pathToFileURL(m.heroPath).href : ''
     });
   }
-  // Biblioteca de las cuentas conectadas (Steam/Epic/GOG/Xbox, varias
-  // cuentas por plataforma): se une sin duplicar juegos. Si el juego ya
-  // está instalado, manda el instalado y las cuentas aportan portada,
-  // logros y tiempo jugado. Cada juego recuerda qué cuentas lo tienen
+  // Biblioteca de las cuentas conectadas (una Steam, Epic, GOG y Xbox
+  // por usuario): se une sin duplicar juegos. Si el juego ya está
+  // instalado, manda el instalado y las cuentas aportan portada, logros
+  // y tiempo jugado. Cada juego recuerda qué plataforma lo tiene
   // (owners) para cambiar a esa cuenta antes de abrirlo; si está en
-  // varias, se elige con cuál jugarlo.
+  // varias plataformas, se elige con cuál jugarlo.
   for (const ag of accounts.accountGames()) {
     const hit = list.find(d => d.id === ag.id || norm(d.title) === norm(ag.title));
     if (hit) {
@@ -554,8 +554,7 @@ ipcMain.handle('explore:open', async (_e, item) => {
 });
 
 // Antes de jugar/descargar, la sesión de la plataforma pasa a ser la de
-// la cuenta dueña del juego (ej. Minecraft en Xbox cuenta 1 y Doom en
-// Xbox cuenta 2: cada uno entra con su cuenta).
+// la cuenta del usuario activo en esa plataforma.
 async function prepareSession(g, owner) {
   const user = activeUser();
   const platform = owner?.store || g.store;

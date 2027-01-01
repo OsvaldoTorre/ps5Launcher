@@ -496,11 +496,11 @@
     render();
   }
 
-  // Juego en varias cuentas/plataformas: se elige con cuál jugarlo y
+  // Juego en varias plataformas: se elige con cuál jugarlo y
   // queda guardado; con … se puede cambiar la elección.
   function chooseOwner(g, owners) {
     $('#owner-choice-text').textContent =
-      `«${g.title}» está en varias cuentas. Elige con cuál jugarlo; la sesión cambiará sola a esa cuenta.`;
+      `«${g.title}» está en varias plataformas. Elige con cuál jugarlo; la sesión cambiará sola a esa cuenta.`;
     const list = $('#owner-choice-list');
     list.replaceChildren();
     const buttons = [];
@@ -1181,7 +1181,7 @@
     xbox: ['Xbox', 'Tu colección de Xbox · biblioteca y logros']
   };
   // En la pestaña de una plataforma el juego se abre con la cuenta dueña de
-  // esa plataforma; si lo tienen varias cuentas de la misma, se elige.
+  // esa plataforma, con la única cuenta conectada de este usuario.
   function launchFromLibrary(g) {
     if (!g) return;
     if (isPlatformTab()) {
@@ -1224,7 +1224,7 @@
     if (!list.length) grid.append(el('p', 'empty', libQuery.trim()
       ? `Sin resultados para «${libQuery.trim()}» en ${sectionTitle}.`
       : isPlatformTab()
-        ? `No hay juegos de ${sectionTitle} todavía. Agrega tu cuenta en Ajustes → Usuarios y cuentas → ${sectionTitle} → Agregar cuenta.`
+        ? `No hay juegos de ${sectionTitle} todavía. Conecta tu cuenta en Ajustes → Usuarios y cuentas → ${sectionTitle} → Conectar cuenta.`
         : 'No hay juegos aquí todavía. Instala uno desde Steam, Epic o GOG, o agrega uno de PC con el botón «Agregar juego».'));
     $('#count').textContent = list.length + (list.length === 1 ? ' juego' : ' juegos');
     $('#sortlabel').textContent = 'Ordenar por: ' + SORTS[sortMode];
@@ -1775,7 +1775,7 @@
   // ---------- Ajustes del sistema operativo (shell, como PS5) ----------
   const SETTINGS_CATS = [
     { id: 'accessibility', name: 'Accesibilidad', glyph: '◐', note: 'Movimiento, sonidos y comodidad al usar el launcher.' },
-    { id: 'accounts', name: 'Usuarios y cuentas', glyph: '☺', note: 'Usuarios del launcher y sus cuentas de Steam, Epic Games, GOG y Xbox. Puedes conectar varias cuentas por plataforma: las bibliotecas se unen sin duplicar y al jugar la sesión cambia sola a la cuenta dueña del juego. Nunca se guarda tu contraseña.' },
+    { id: 'accounts', name: 'Usuarios y cuentas', glyph: '☺', note: 'Usuarios del launcher y sus cuentas de Steam, Epic Games, GOG y Xbox. Cada usuario tiene una cuenta por plataforma: las bibliotecas se unen sin duplicar y al jugar la sesión cambia sola a la cuenta de ese usuario. Nunca se guarda tu contraseña.' },
     { id: 'network', name: 'Red', glyph: '◉', note: 'Estado de conexión y ajustes de red del sistema.' },
     { id: 'screen', name: 'Pantalla y video', glyph: '▣', note: 'Pantalla completa del launcher y ajustes de pantalla del sistema.' },
     { id: 'sound', name: 'Sonido', glyph: '♫', note: 'Volumen del sistema y sonidos del launcher.' },
@@ -1833,14 +1833,14 @@
   }
   function accountStatusText(a) {
     if (!a.connected) return a.note;
-    const n = (a.accounts || []).length;
-    return `${n} ${n === 1 ? 'cuenta conectada' : 'cuentas conectadas'} · bibliotecas unidas sin duplicar juegos. Al jugar, la sesión cambia sola a la cuenta dueña del juego.`;
+    const entry = (a.accounts || [])[0];
+    return `Cuenta conectada${entry?.accountName ? ': ' + entry.accountName : ''} · biblioteca unida sin duplicar juegos. Al jugar, la sesión cambia sola a la cuenta de este usuario.`;
   }
   async function connectAccount(a) {
     if (accountsBusy) return;
     if (!a.hasCredentials) { openCredentials(a); return; }
     accountsBusy = a.id; paintSettings();
-    toast(a.connected ? `Agregando otra cuenta de ${a.name}: sesión oficial…` : `Abriendo la sesión oficial de ${a.name}…`);
+    toast(a.connected ? `Cambiando la cuenta de ${a.name}: sesión oficial…` : `Abriendo la sesión oficial de ${a.name}…`);
     const r = await window.api.connectAccount(a.id);
     accountsBusy = '';
     if (!r.ok) {
@@ -1862,7 +1862,7 @@
   }
   function confirmDisconnect(a, entry) {
     $('#confirm-title').textContent = `¿Desconectar ${entry?.accountName || a.name}?`;
-    $('#confirm-text').textContent = 'Se borra el acceso guardado de esta cuenta, su sesión guardada y su biblioteca del launcher. Las demás cuentas, tus juegos instalados, portadas locales y trofeos locales no se tocan.';
+    $('#confirm-text').textContent = 'Se borra el acceso guardado de esta cuenta, su sesión guardada y su biblioteca del launcher. Las demás plataformas, tus juegos instalados, portadas locales y trofeos locales no se tocan.';
     $('#confirm-ok').textContent = 'Desconectar';
     confirmReturn = () => { overlay = 'settings'; paintSettings(); };
     confirmAction = async () => {
@@ -1984,9 +1984,11 @@
     for (const a of Object.values(accountsState)) {
       const accountCount = (a.accounts || []).length;
       rows.push(row(a.name,
-        accountCount ? accountStatusText(a) : 'Sin cuentas conectadas. Agrega tu cuenta para unir su biblioteca.',
-        accountCount ? accountCount + (accountCount === 1 ? ' cuenta' : ' cuentas') : 'Sin cuentas',
+        accountCount ? accountStatusText(a) : 'Sin cuenta conectada. Conecta tu cuenta para unir su biblioteca.',
+        accountCount ? 'Conectada' : 'Sin cuenta',
         null));
+      if (a.migrationNotice)
+        rows.push(row('Cuentas anteriores de ' + a.name, a.migrationNotice, 'Aviso', null));
       for (const entry of a.accounts || []) {
         const busy = accountsBusy === a.id + ':' + entry.key;
         rows.push(row(`${a.name} · ${entry.accountName || 'Cuenta sin nombre'}`,
@@ -1998,20 +2000,20 @@
             entry.hasOptional?.apiKey || entry.hasOptional?.loginName ? 'Cambiar' : 'Pegar',
             () => openCredentials(a, entry)));
         rows.push(row(`Desconectar ${entry.accountName || a.name}`,
-          'Borra esta cuenta, su sesión guardada y su biblioteca del launcher. Las demás no se tocan.', '›',
+          'Borra esta cuenta, su sesión guardada y su biblioteca del launcher. Las demás plataformas no se tocan.', '›',
           () => confirmDisconnect(a, entry), true));
       }
-      rows.push(row(accountCount ? 'Agregar otra cuenta de ' + a.name : 'Agregar cuenta de ' + a.name,
+      rows.push(row(accountCount ? 'Cambiar cuenta de ' + a.name : 'Conectar cuenta de ' + a.name,
         accountCount
-          ? 'Une su biblioteca a la tuya sin duplicar juegos. Cada juego entrará con la cuenta que lo tiene.'
+          ? 'Reemplaza la cuenta conectada de ' + a.name + ' para este usuario. Si cancelas, la actual se queda.'
           : 'Inicia sesión en la página oficial de ' + a.name + '. Nunca se guarda tu contraseña.',
-        accountsBusy === a.id ? '…' : '+', () => connectAccount(a)));
+        accountsBusy === a.id ? '…' : accountCount ? 'Cambiar' : '+', () => connectAccount(a)));
       if (a.needs.length || (!a.connected && a.optional.length)) {
         const saved = a.needs.length ? a.hasCredentials : Object.values(a.hasOptional || {}).some(Boolean);
         rows.push(row('Credenciales de ' + a.name,
           a.needs.length
-            ? (saved ? 'Guardadas cifradas en esta PC, compartidas por tus cuentas.' : 'Faltan: ' + a.needs.map(k => a.credLabels[k]).join(' y ') + '.')
-            : (saved ? 'Guardadas cifradas en esta PC para la próxima cuenta.' : 'Opcional: sin ella se usa tu perfil público.'),
+            ? (saved ? 'Guardadas cifradas en esta PC.' : 'Faltan: ' + a.needs.map(k => a.credLabels[k]).join(' y ') + '.')
+            : (saved ? 'Guardadas cifradas en esta PC para tu cuenta.' : 'Opcional: sin ella se usa tu perfil público.'),
           saved ? 'Cambiar' : 'Pegar', () => openCredentials(a)));
       }
     }

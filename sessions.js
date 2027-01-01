@@ -325,9 +325,8 @@ const PLATFORM_NAME = { steam: 'Steam', epic: 'Epic Games', gog: 'GOG', xbox: 'X
 
 // state: { last: { [platform]: accountKey }, pending: { [platform]: {key, capture} } }
 // getState/saveState los pone main (viven en users.json).
-// accountKey identifica la cuenta dueña del juego: dos cuentas de la
-// misma plataforma (ej. Minecraft en Xbox 1 y Doom en Xbox 2) cambian
-// solas según el juego que se toque.
+// accountKey identifica la cuenta del usuario activo en esa plataforma:
+// al cambiar de usuario del launcher, la sesión cambia sola a su cuenta.
 async function preparePlatformSession({ platform, account, accountKey, userId, userName, vaultDir, getState, saveState }) {
   if (!PLATFORM_NAME[platform] || !account?.connected) return { ok: true, switched: false };
   const key = accountKey || account.key || userId;
