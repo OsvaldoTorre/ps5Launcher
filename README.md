@@ -72,6 +72,8 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 
 ### Secciones principales
 
+- **Inicio animado** recreado desde cero: pantalla negra, partículas en órbita, formas △ ○ ✕ □ que se dibujan con resplandor y entrada suave a Games; se salta con cualquier tecla, clic o botón del mando y dura unos 3.6 s. El menú lleva partículas ambientales sutiles y cada sección entra con la fila y las tarjetas escalonadas, como en consola. Respeta «reducir movimiento» del sistema.
+
 - **Games** muestra Welcome con widgets (almacenamiento, mando, trofeos, actividad reciente, galería multimedia y tu colección, con datos reales de esta PC), Explorar, juegos detectados como instalados, Biblioteca y Tienda.
 - **Biblioteca** estilo Game Library de PS5: pestañas Tu colección, Instalado, Steam, Epic Games y GOG, tarjeta destacada de la colección y cuadrícula de portadas cuadradas; cambiar el orden y volver a escanear.
 - **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG.

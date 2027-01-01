@@ -517,6 +517,11 @@
   }
 
   function setTab(name) {
+    if (tab !== name) {
+      document.body.classList.remove('section-enter');
+      void document.body.offsetWidth;
+      document.body.classList.add('section-enter');
+    }
     tab = name; document.body.dataset.tab = name;
     if (name === 'games' || name === 'media') mainTabIdx = name === 'games' ? 0 : 1;
     if (name === 'games') zone = 'row';

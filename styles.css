@@ -653,3 +653,44 @@ body[data-tab="games"][data-selection="library"][data-zone="library"] #viewport{
 .lib-featured-sub{position:absolute;left:28px;bottom:28px;font-size:15px;color:rgba(20,24,36,.72)}
 .infobar{gap:14px}
 #sortlabel{margin-left:0}
+
+/* ---------- Inicio animado y partículas (recreado desde cero) ---------- */
+#ambient-particles{position:absolute;inset:0;width:1326px;height:764px;pointer-events:none;z-index:0}
+#boot{position:absolute;inset:0;z-index:100;background:#000;overflow:hidden;
+  transition:opacity .7s ease}
+#boot.boot-out{opacity:0;pointer-events:none}
+#boot-canvas{position:absolute;inset:0;width:1326px;height:764px}
+.boot-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px}
+.boot-shapes{filter:drop-shadow(0 0 18px rgba(140,190,255,.75));animation:boot-shapes-in 1.6s .25s both cubic-bezier(.2,.8,.2,1)}
+.boot-shape{stroke-dasharray:160;stroke-dashoffset:160;animation:boot-draw 1.5s .3s both ease}
+.boot-shape:nth-child(2){animation-delay:.5s}.boot-shape:nth-child(3){animation-delay:.7s}.boot-shape:nth-child(4){animation-delay:.9s}
+.boot-word{font-size:34px;font-weight:300;letter-spacing:22px;text-indent:22px;color:#fff;
+  text-shadow:0 0 26px rgba(140,190,255,.8);animation:boot-word-in 1.8s .8s both cubic-bezier(.2,.8,.2,1)}
+.boot-hint{font-size:15px;font-weight:300;letter-spacing:2px;color:rgba(255,255,255,.72);
+  animation:boot-hint-pulse 1.8s 1.9s both ease-in-out infinite alternate}
+@keyframes boot-draw{to{stroke-dashoffset:0}}
+@keyframes boot-shapes-in{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+@keyframes boot-word-in{from{opacity:0;letter-spacing:34px;filter:blur(6px)}to{opacity:1;letter-spacing:22px;filter:blur(0)}}
+@keyframes boot-hint-pulse{from{opacity:.35}to{opacity:1}}
+body.booting #top,body.booting #shelf,body.booting #hero{opacity:0}
+#top,#shelf,#hero{transition:opacity .6s ease}
+
+/* Entrada de sección: fila, tarjetas y héroe suben escalonados como en consola */
+body.section-enter #row .tile,body.section-enter #media-row .tile{animation:section-tile-in .55s both cubic-bezier(.2,.8,.2,1)}
+body.section-enter #row .tile:nth-child(2),body.section-enter #media-row .tile:nth-child(2){animation-delay:.04s}
+body.section-enter #row .tile:nth-child(3),body.section-enter #media-row .tile:nth-child(3){animation-delay:.08s}
+body.section-enter #row .tile:nth-child(4),body.section-enter #media-row .tile:nth-child(4){animation-delay:.12s}
+body.section-enter #row .tile:nth-child(5),body.section-enter #media-row .tile:nth-child(5){animation-delay:.16s}
+body.section-enter #row .tile:nth-child(n+6),body.section-enter #media-row .tile:nth-child(n+6){animation-delay:.2s}
+body.section-enter #hero .info,body.section-enter #media-hero{animation:rise .55s .1s both cubic-bezier(.2,.8,.2,1)}
+body.section-enter .widget,body.section-enter .activity,body.section-enter .media-card{animation:rise .5s both cubic-bezier(.2,.8,.2,1)}
+body.section-enter .widget:nth-child(2),body.section-enter .activity:nth-child(2),body.section-enter .media-card:nth-child(2){animation-delay:.06s}
+body.section-enter .widget:nth-child(3),body.section-enter .activity:nth-child(3),body.section-enter .media-card:nth-child(3){animation-delay:.12s}
+body.section-enter .widget:nth-child(n+4),body.section-enter .activity:nth-child(n+4),body.section-enter .media-card:nth-child(n+4){animation-delay:.18s}
+@keyframes section-tile-in{from{opacity:0;transform:translateY(16px) scale(.92)}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  #boot{display:none}
+  body.section-enter #row .tile,body.section-enter #media-row .tile,
+  body.section-enter #hero .info,body.section-enter #media-hero,
+  body.section-enter .widget,body.section-enter .activity,body.section-enter .media-card{animation:none}
+}
