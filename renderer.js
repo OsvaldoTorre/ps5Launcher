@@ -324,12 +324,13 @@
   // ---------- Media (como PS5) ----------
   const MEDIA_APPS = [
     { id: 'youtube', name: 'YouTube', glyph: '▶', desc: 'Versión de TV, como en consola: navega con mando o teclado y mantén ○ para volver.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
-    { id: 'netflix', name: 'Netflix', glyph: 'N', desc: 'Series y películas.', colors: ['#b00610', '#3d050a', '#0d0203'] },
-    { id: 'disney', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
-    { id: 'prime', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
-    { id: 'spotify', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
-    { id: 'twitch', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
-    { id: 'crunchyroll', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming.', colors: ['#f47521', '#8a3d08', '#180b02'] },
+    { id: 'netflix', name: 'Netflix', glyph: 'N', desc: 'Series y películas a pantalla completa, con mando adaptado: mantén ○ para volver.', colors: ['#b00610', '#3d050a', '#0d0203'] },
+    { id: 'disney', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars a pantalla completa, con mando adaptado.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
+    { id: 'prime', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon a pantalla completa, con mando adaptado.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
+    { id: 'max', name: 'Max', glyph: 'M', desc: 'HBO, Warner y DC a pantalla completa, con mando adaptado.', colors: ['#002be7', '#00125c', '#01041c'] },
+    { id: 'spotify', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas a pantalla completa, con mando adaptado.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
+    { id: 'twitch', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos a pantalla completa, con mando adaptado.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
+    { id: 'crunchyroll', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming a pantalla completa, con mando adaptado.', colors: ['#f47521', '#8a3d08', '#180b02'] },
     { id: 'videos', name: 'Videos', glyph: '▣', desc: 'Los videos guardados en esta PC.', colors: ['#5668d8', '#173d66', '#070a14'], folder: 'videos' },
     { id: 'music', name: 'Música', glyph: '♪', desc: 'La música guardada en esta PC.', colors: ['#c2187a', '#5c0d3d', '#14040d'], folder: 'music' },
     { id: 'pictures', name: 'Capturas y fotos', glyph: '▦', desc: 'Tus capturas e imágenes.', colors: ['#0e9f8a', '#075c50', '#02140f'], folder: 'pictures' }

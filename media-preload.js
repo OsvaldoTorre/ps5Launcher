@@ -1,8 +1,11 @@
-// Puente de mando para apps de media de TV (YouTube TV).
-// La página de TV ya entiende flechas/Enter/Esc del teclado; aquí el
-// mando se traduce a esas teclas y el proceso principal las inyecta.
+// Puente de mando para apps de media de TV/consola.
 //  Cruceta / stick izquierdo: moverse (con repetición al mantener)
 //  A / ×: aceptar    B / ○: atrás    mantener B / ○: volver al launcher
+// YouTube TV ya entiende flechas/Enter/Esc del teclado: el mando se
+// traduce a esas teclas y el proceso principal las inyecta. Las demás
+// apps en PC van por su web oficial, así que las flechas mueven el foco
+// entre elementos visibles (navegación espacial) y Enter activa el
+// enfocado; también sirve con el teclado.
 const { ipcRenderer } = require('electron');
 
 const DIRECTIONS = [
@@ -54,6 +57,85 @@ function poll() {
   requestAnimationFrame(poll);
 }
 requestAnimationFrame(poll);
+
+// --- Navegación espacial para las apps web (no YouTube TV) ---
+const isYouTubeTv = /(^|\.)youtube\.com$/.test(location.hostname)
+  || location.hostname === 'accounts.google.com';
+let outlined = null;
+
+function focusables() {
+  const sel = 'a[href], button, input, select, textarea, [tabindex], [role="button"], [role="link"], [role="menuitem"], [role="tab"]';
+  return [...document.querySelectorAll(sel)].filter(elm => {
+    if (elm.disabled || elm.tabIndex < 0) return false;
+    const r = elm.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) return false;
+    const style = getComputedStyle(elm);
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0;
+  });
+}
+
+function markFocus(elm) {
+  if (outlined && outlined !== elm) outlined.style.outline = outlined.dataset.ps5Outline || '';
+  outlined = elm;
+  if (elm) {
+    if (elm.dataset.ps5Outline == null) elm.dataset.ps5Outline = elm.style.outline || '';
+    elm.style.outline = '3px solid #fff';
+    elm.style.outlineOffset = '2px';
+  }
+}
+
+function focusElm(elm) {
+  if (!elm) return;
+  elm.focus({ preventScroll: true });
+  elm.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+  markFocus(elm);
+}
+
+function spatialMove(dir) {
+  const items = focusables();
+  if (!items.length) return false;
+  const current = items.includes(document.activeElement) ? document.activeElement : null;
+  if (!current) { focusElm(items[0]); return true; }
+  const c = current.getBoundingClientRect();
+  const cx = c.left + c.width / 2;
+  const cy = c.top + c.height / 2;
+  let best = null;
+  let bestScore = Infinity;
+  for (const elm of items) {
+    if (elm === current) continue;
+    const r = elm.getBoundingClientRect();
+    const dx = (r.left + r.width / 2) - cx;
+    const dy = (r.top + r.height / 2) - cy;
+    const primary = dir === 'Right' ? dx : dir === 'Left' ? -dx : dir === 'Down' ? dy : -dy;
+    if (primary <= 4) continue;
+    const secondary = (dir === 'Left' || dir === 'Right') ? Math.abs(dy) : Math.abs(dx);
+    const score = primary + secondary * 2.2;
+    if (score < bestScore) { bestScore = score; best = elm; }
+  }
+  if (best) focusElm(best);
+  return true;
+}
+
+if (!isYouTubeTv) {
+  window.addEventListener('keydown', e => {
+    const dir = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' }[e.key];
+    const active = document.activeElement;
+    const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+    if (dir) {
+      if (typing || document.fullscreenElement) return; // escribir / buscar en el video
+      if (spatialMove(dir)) { e.preventDefault(); e.stopPropagation(); }
+    } else if (e.key === 'Enter' && active && active !== document.body && !typing) {
+      // A/× y Enter activan lo enfocado, como en consola.
+      if (active.tagName === 'A' || active.tagName === 'BUTTON' || active.getAttribute('role')) {
+        e.preventDefault();
+        active.click();
+      }
+    }
+  }, true);
+  window.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => { if (!focusables().includes(document.activeElement)) focusElm(focusables()[0]); }, 1200);
+  });
+}
 
 // Aviso breve de cómo volver, como en consola.
 window.addEventListener('DOMContentLoaded', () => {

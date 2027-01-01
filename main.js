@@ -678,70 +678,75 @@ ipcMain.handle('store:open', (e, id) => {
   return { ok: true };
 });
 
-// ---------- Media: apps web y carpetas de medios ----------
-const MEDIA_APPS = {
-  netflix: 'https://www.netflix.com/',
-  disney: 'https://www.disneyplus.com/',
-  prime: 'https://www.primevideo.com/',
-  spotify: 'https://open.spotify.com/',
-  twitch: 'https://www.twitch.tv/',
-  crunchyroll: 'https://www.crunchyroll.com/'
-};
-// YouTube TV: la versión de consola/TV (leanback), como en PS5. Solo se
-// sirve con identidad de TV; con la de PC YouTube manda a la web normal.
-// Ventana propia a pantalla completa, sesión separada por usuario del
-// launcher, mando traducido a teclas (media-preload.js) y vuelta al
-// launcher con Esc en la raíz o manteniendo B/○.
+// ---------- Media: apps de TV/consola y carpetas de medios ----------
+// Todas abren dentro del launcher a pantalla completa, con sesión
+// separada por usuario del launcher, mando adaptado (media-preload.js)
+// y vuelta al launcher con Esc en la raíz o manteniendo B/○.
+// YouTube sirve su versión de TV/consola (leanback), como en PS5: solo
+// se sirve con identidad de TV; con la de PC manda a la web normal.
+// Las demás en PC van por su web oficial, así que el mando se adapta
+// con navegación espacial entre elementos (cruceta/stick, A/×, B/○).
 const YOUTUBE_TV_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Version/5.5 TV Safari/537.36';
-let youtubeTvWin = null;
-function openYouTubeTv(parent) {
-  if (youtubeTvWin && !youtubeTvWin.isDestroyed()) { youtubeTvWin.show(); youtubeTvWin.focus(); return; }
+const MEDIA_APPS = {
+  youtube: { name: 'YouTube TV', url: 'https://www.youtube.com/tv', ua: YOUTUBE_TV_UA, partition: 'youtube-tv' },
+  netflix: { name: 'Netflix', url: 'https://www.netflix.com/' },
+  disney: { name: 'Disney+', url: 'https://www.disneyplus.com/' },
+  prime: { name: 'Prime Video', url: 'https://www.primevideo.com/' },
+  max: { name: 'Max', url: 'https://www.max.com/' },
+  spotify: { name: 'Spotify', url: 'https://open.spotify.com/' },
+  twitch: { name: 'Twitch', url: 'https://www.twitch.tv/' },
+  crunchyroll: { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/' }
+};
+const mediaWins = new Map(); // id -> BrowserWindow
+function openMediaAppWindow(parent, id) {
+  const appDef = MEDIA_APPS[id];
+  const existing = mediaWins.get(id);
+  if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
   const w = new BrowserWindow({
-    parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: 'YouTube TV',
+    parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: appDef.name,
     fullscreen: !!(parent && parent.isFullScreen()),
     webPreferences: {
-      partition: 'persist:youtube-tv-' + activeUser().id,
+      partition: 'persist:' + (appDef.partition || 'media-' + id) + '-' + activeUser().id,
       preload: path.join(__dirname, 'media-preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true
     }
   });
-  youtubeTvWin = w;
+  mediaWins.set(id, w);
   if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
   w.setMenuBarVisibility(false);
-  w.webContents.setUserAgent(YOUTUBE_TV_UA);
-  w.loadURL('https://www.youtube.com/tv', { userAgent: YOUTUBE_TV_UA });
-  w.webContents.setWindowOpenHandler(({ url: target }) => { w.loadURL(target, { userAgent: YOUTUBE_TV_UA }); return { action: 'deny' }; });
+  if (appDef.ua) w.webContents.setUserAgent(appDef.ua);
+  w.loadURL(appDef.url, appDef.ua ? { userAgent: appDef.ua } : undefined);
+  w.webContents.setWindowOpenHandler(({ url: target }) => {
+    w.loadURL(target, appDef.ua ? { userAgent: appDef.ua } : undefined);
+    return { action: 'deny' };
+  });
   w.webContents.on('before-input-event', (ev, i) => {
     if (i.type !== 'keyDown') return;
     if (i.key === 'Escape' || i.key === 'BrowserBack') {
       ev.preventDefault();
-      const url = w.webContents.getURL();
-      const inApp = /^https:\/\/(www\.youtube\.com|accounts\.google\.com)\//.test(url);
-      if (inApp && w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
+      if (w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
       else w.close();
     }
   });
   w.on('closed', () => {
-    youtubeTvWin = null;
+    if (mediaWins.get(id) === w) mediaWins.delete(id);
     if (parent && !parent.isDestroyed()) { parent.show(); parent.focus(); }
   });
 }
-// Teclas del mando que manda media-preload.js, inyectadas en YouTube TV.
+// Teclas del mando que manda media-preload.js, inyectadas en la app.
 ipcMain.on('media:gamepad', (e, action) => {
-  if (!youtubeTvWin || youtubeTvWin.isDestroyed() || e.sender !== youtubeTvWin.webContents) return;
-  if (action === 'close') { youtubeTvWin.close(); return; }
+  const w = [...mediaWins.values()].find(win => !win.isDestroyed() && win.webContents === e.sender);
+  if (!w) return;
+  if (action === 'close') { w.close(); return; }
   const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape' }[action];
   if (!keyCode) return;
-  youtubeTvWin.webContents.sendInputEvent({ type: 'keyDown', keyCode });
-  youtubeTvWin.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+  w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+  w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
 });
 ipcMain.handle('media:open-app', (e, id) => {
-  const parent = BrowserWindow.fromWebContents(e.sender);
-  if (id === 'youtube') { openYouTubeTv(parent); return { ok: true }; }
-  const url = MEDIA_APPS[id];
-  if (!url) return { ok: false, error: 'App de media no válida.' };
-  openStoreWindow(parent, url, 'Media');
+  if (!MEDIA_APPS[id]) return { ok: false, error: 'App de media no válida.' };
+  openMediaAppWindow(BrowserWindow.fromWebContents(e.sender), id);
   return { ok: true };
 });
 const MEDIA_FOLDERS = { videos: 'videos', music: 'music', pictures: 'pictures', downloads: 'downloads' };
