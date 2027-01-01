@@ -46,7 +46,7 @@
   let tab = 'games';                         // games | media | library | explore | store
   let stab = 'owned', lzone = 'tabs';    // biblioteca: header | tabs | toolbar | grid | side | stores
   let libToolIdx = 0, libHeaderIdx = 0, exploreHeaderIdx = 0;
-  let li = 0, si = 0, storeIdx = 0, sortMode = 0, list = [];
+  let li = 0, si = 0, storeIdx = 0, sortMode = 0, list = [], libQuery = '';
   let exploreFilter = 'all', exploreItems = [], exploreLoaded = false;
   let exploreZone = 'filters', exploreFilterIdx = 0, exploreIndex = 0;
   let storeDeals = [], storeLoaded = false, storeLoadErrors = {};
@@ -55,7 +55,8 @@
   let mediaIdx = 0, mediaCardIdx = 0, mediaBtn = 0, mediaCounts = {};
   let settingsCat = 0, settingsRow = 0, settingsZone = 'cats', osInfo = null;
   let launcherSounds = localStorage.getItem('launcherSounds') !== 'off';
-  const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Tienda'];
+  const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Más jugados', 'Instalados primero', 'Tienda'];
+  const PLATFORM_TABS = ['steam', 'epic', 'gog', 'xbox'];
   const STABS = ['owned', 'installed', 'steam', 'epic', 'gog', 'xbox'];
   const EXPLORE_FILTERS = ['all', 'steam', 'epic', 'gog'];
   const PREVIEW_LIMIT = 5;
@@ -1154,12 +1155,21 @@
     }
     return -1;
   }
+  const isPlatformList = () => PLATFORM_TABS.includes(stab);
+  const platformOwners = g => (g.owners || []).filter(o => o.store === stab);
+  const normalizeText = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function buildList() {
     list = (stab === 'installed' ? games
       : stab === 'owned' ? all
-      : all.filter(g => g.store === stab)).slice();
+      : all.filter(g => g.store === stab || (g.owners || []).some(o => o.store === stab))).slice();
+    const q = normalizeText(libQuery.trim());
+    if (q) list = list.filter(g => normalizeText(g.title).includes(q));
     const by = SORTS[sortMode];
     list.sort((a, b) => by === 'Nombre (Z-A)' ? b.title.localeCompare(a.title, 'es')
+      : by === 'Más jugados' ? (b.playtimeMinutes || 0) - (a.playtimeMinutes || 0)
+        || (b.launches || 0) - (a.launches || 0) || a.title.localeCompare(b.title, 'es')
+      : by === 'Instalados primero' ? Number(isInstalled(b)) - Number(isInstalled(a))
+        || a.title.localeCompare(b.title, 'es')
       : by === 'Tienda' ? (STORE_NAME[a.store] || '').localeCompare(STORE_NAME[b.store] || '') || a.title.localeCompare(b.title, 'es')
       : a.title.localeCompare(b.title, 'es'));
   }
@@ -1171,37 +1181,95 @@
     gog: ['GOG', 'Tu colección de GOG'],
     xbox: ['Xbox', 'Tu colección de Xbox · biblioteca y logros']
   };
+  function formatPlaytime(g) {
+    if (g.playtimeMinutes) {
+      const h = g.playtimeMinutes / 60;
+      return (h >= 10 ? Math.round(h) : Math.round(h * 10) / 10) + ' h jugadas';
+    }
+    if (g.launches) return g.launches + (g.launches === 1 ? ' inicio' : ' inicios');
+    return 'Sin jugar todavía';
+  }
+  // En la lista de una plataforma el juego se abre con la cuenta dueña de
+  // esa plataforma; si lo tienen varias cuentas de la misma, se elige.
+  function launchFromLibrary(g) {
+    if (!g) return;
+    if (isPlatformList()) {
+      const owners = platformOwners(g);
+      if (owners.length === 1) return launchGame(g, owners[0].accountKey);
+      if (owners.length > 1) return chooseOwner(g, owners);
+    }
+    return launchGame(g);
+  }
   function buildGrid() {
     buildList();
     grid.replaceChildren();
     const [sectionTitle, sectionSub] = LIB_SECTIONS[stab] || LIB_SECTIONS.owned;
     $('#lib-section').textContent = sectionTitle;
-    const featured = el('div', 'lib-featured');
-    const featShapes = el('div', 'lib-featured-shapes');
-    featShapes.innerHTML = '<span>△</span><span>○</span><span>×</span><span>□</span>';
-    featured.append(featShapes,
-      el('div', 'lib-featured-title', sectionTitle.toUpperCase()),
-      el('div', 'lib-featured-sub', sectionSub + ' · ' + list.length + (list.length === 1 ? ' juego' : ' juegos')));
-    grid.append(featured);
-    list.forEach((g, i) => {
-      const t = el('div', 'gtile' + (isInstalled(g) ? '' : ' off'));
-      t.append(makeCover(g));
-      if (g.store) t.append(el('span', 'gbadge', STORE_NAME[g.store] || g.store));
-      if (!isInstalled(g)) { const d = el('span', 'gdl'); d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>'; t.append(d); }
-      t.append(el('div', 'glabel', g.title));
-      if (g.manual) {
-        const actions = el('span', 'gtile-actions');
-        const edit = el('button', '', '✎'); edit.title = 'Editar juego'; edit.setAttribute('aria-label', 'Editar ' + g.title);
-        edit.addEventListener('click', e => { e.stopPropagation(); openGameForm(g); });
-        const remove = el('button', '', '🗑'); remove.title = 'Quitar juego'; remove.setAttribute('aria-label', 'Quitar ' + g.title);
-        remove.addEventListener('click', e => { e.stopPropagation(); confirmRemoveGame(g); });
-        actions.append(edit, remove);
-        t.append(actions);
-      }
-      t.addEventListener('click', () => { if (li === i && lzone === 'grid') activateLib(); else { li = i; lzone = 'grid'; renderLib(); } });
-      grid.append(t);
-    });
-    if (!list.length) grid.append(el('p', 'empty', 'No hay juegos aquí todavía. Instala uno desde Steam, Epic o GOG, o agrega uno de PC con el botón «Agregar juego».'));
+    grid.classList.toggle('lib-list', isPlatformList());
+    if (isPlatformList()) {
+      // Lista estilo PS5 al entrar en cada plataforma.
+      const head = el('div', 'lib-row-head');
+      head.append(el('span', 'lrh-game', 'Juego'), el('span', 'lrh-account', 'Cuenta'),
+        el('span', 'lrh-state', 'Estado'), el('span', 'lrh-time', 'Tiempo jugado'));
+      grid.append(head);
+      list.forEach((g, i) => {
+        const owners = platformOwners(g);
+        const account = owners.map(o => o.accountName).filter(Boolean).join(' · ')
+          || ('Cuenta de ' + (STORE_NAME[stab] || stab));
+        const row = el('div', 'lib-row' + (isInstalled(g) ? '' : ' off'));
+        row.setAttribute('role', 'button');
+        row.setAttribute('aria-label', g.title + ', ' + account + ', ' + (isInstalled(g) ? 'instalado' : 'no instalado'));
+        const coverBox = el('span', 'lib-row-cover');
+        coverBox.append(makeCover(g));
+        const main = el('span', 'lib-row-main');
+        main.append(el('span', 'lib-row-title', g.title),
+          el('span', 'lib-row-sub', (STORE_NAME[stab] || stab) + (owners.length > 1 ? ' · ' + owners.length + ' cuentas' : '')));
+        const state = el('span', 'lib-row-state ' + (isInstalled(g) ? 'on' : 'off'),
+          isInstalled(g) ? 'Instalado' : 'No instalado');
+        if (!isInstalled(g)) {
+          const d = el('span', 'lib-row-dl');
+          d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>';
+          state.prepend(d);
+        }
+        row.append(coverBox, main, el('span', 'lib-row-account', account), state,
+          el('span', 'lib-row-time', formatPlaytime(g)), el('span', 'lib-row-go', '›'));
+        row.addEventListener('click', () => { li = i; lzone = 'grid'; renderLib(); launchFromLibrary(g); });
+        row.addEventListener('mouseenter', () => { if (li !== i || lzone !== 'grid') { li = i; lzone = 'grid'; renderLib(); } });
+        grid.append(row);
+      });
+      if (!list.length) grid.append(el('p', 'empty', libQuery.trim()
+        ? `Sin resultados para «${libQuery.trim()}» en ${sectionTitle}.`
+        : `No hay juegos de ${sectionTitle} todavía. Conecta tu cuenta en Ajustes → Usuarios y cuentas y sincroniza tu biblioteca.`));
+    } else {
+      const featured = el('div', 'lib-featured');
+      const featShapes = el('div', 'lib-featured-shapes');
+      featShapes.innerHTML = '<span>△</span><span>○</span><span>×</span><span>□</span>';
+      featured.append(featShapes,
+        el('div', 'lib-featured-title', sectionTitle.toUpperCase()),
+        el('div', 'lib-featured-sub', sectionSub + ' · ' + list.length + (list.length === 1 ? ' juego' : ' juegos')));
+      grid.append(featured);
+      list.forEach((g, i) => {
+        const t = el('div', 'gtile' + (isInstalled(g) ? '' : ' off'));
+        t.append(makeCover(g));
+        if (g.store) t.append(el('span', 'gbadge', STORE_NAME[g.store] || g.store));
+        if (!isInstalled(g)) { const d = el('span', 'gdl'); d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>'; t.append(d); }
+        t.append(el('div', 'glabel', g.title));
+        if (g.manual) {
+          const actions = el('span', 'gtile-actions');
+          const edit = el('button', '', '✎'); edit.title = 'Editar juego'; edit.setAttribute('aria-label', 'Editar ' + g.title);
+          edit.addEventListener('click', e => { e.stopPropagation(); openGameForm(g); });
+          const remove = el('button', '', '🗑'); remove.title = 'Quitar juego'; remove.setAttribute('aria-label', 'Quitar ' + g.title);
+          remove.addEventListener('click', e => { e.stopPropagation(); confirmRemoveGame(g); });
+          actions.append(edit, remove);
+          t.append(actions);
+        }
+        t.addEventListener('click', () => { if (li === i && lzone === 'grid') activateLib(); else { li = i; lzone = 'grid'; renderLib(); } });
+        grid.append(t);
+      });
+      if (!list.length) grid.append(el('p', 'empty', libQuery.trim()
+        ? `Sin resultados para «${libQuery.trim()}» en ${sectionTitle}.`
+        : 'No hay juegos aquí todavía. Instala uno desde Steam, Epic o GOG, o agrega uno de PC con el botón «Agregar juego».'));
+    }
     $('#count').textContent = list.length + (list.length === 1 ? ' juego' : ' juegos');
     $('#sortlabel').textContent = 'Ordenar por: ' + SORTS[sortMode];
     li = clamp(li, 0, Math.max(0, list.length - 1));
@@ -1221,16 +1289,20 @@
           : lzone === 'header' && libHeaderIdx === i + 1;
       button.classList.toggle('controller-focus', focused);
     });
-    $('#sortbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 0);
-    $('#refbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 1);
-    $('#addbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 2);
+    $('.lib-search').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 0);
+    $('#sortbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 1);
+    $('#refbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 2);
+    $('#addbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 3);
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('active', b.dataset.s === stab));
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('controller-focus',
       active && lzone === 'tabs' && b.dataset.s === stab));
-    [...grid.querySelectorAll('.gtile')].forEach((t, i) => t.classList.toggle('sel', i === li));
+    [...grid.querySelectorAll('.gtile, .lib-row')].forEach((t, i) => t.classList.toggle('sel', i === li));
     sideTiles.forEach((t, i) => t.classList.toggle('sel', i === si));
     storeCards.forEach((t, i) => t.classList.toggle('sel', i === storeIdx));
-    grid.style.transform = `translateY(${-Math.max(0, libPos(li).row - 1) * 206}px)`;
+    // Lista: filas de 92 + 12 de separación tras la cabecera de columnas.
+    grid.style.transform = isPlatformList()
+      ? `translateY(${-Math.max(0, li - 3) * 104}px)`
+      : `translateY(${-Math.max(0, libPos(li).row - 1) * 206}px)`;
   }
   function setStab(s) {
     stab = s; li = 0;
@@ -1240,6 +1312,7 @@
   }
   function openLibrary() {
     setTab('library'); lzone = 'tabs'; stab = 'owned'; li = 0; sortMode = 0; libToolIdx = 0; libHeaderIdx = 0;
+    libQuery = ''; $('#lib-search').value = '';
     buildGrid(); renderLib();
   }
   function enterInlineLibrary() {
@@ -1273,9 +1346,13 @@
       }
       if (dy > 0) lzone = 'toolbar';
     } else if (lzone === 'toolbar') {
-      if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 2);
+      if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 3);
       if (dy < 0) lzone = 'tabs';
       else if (dy > 0) { if (n) { lzone = 'grid'; li = 0; } }
+    } else if (lzone === 'grid' && isPlatformList()) {
+      if (dy < 0) { if (li > 0) li--; else lzone = 'toolbar'; }
+      else if (dy > 0) li = Math.min(n - 1, li + 1);
+      else if (dx) li = clamp(li + dx * 5, 0, Math.max(0, n - 1));
     } else if (lzone === 'grid') {
       const { row: r, col } = libPos(li);
       if (dx) {
@@ -1310,10 +1387,11 @@
       else activateTopAction(libHeaderIdx - 1);
     }
     else if (lzone === 'toolbar') {
-      if (libToolIdx === 0) cycleSort();
-      else if (libToolIdx === 1) rescan();
+      if (libToolIdx === 0) $('#lib-search').focus();
+      else if (libToolIdx === 1) cycleSort();
+      else if (libToolIdx === 2) rescan();
       else openGameForm();
-    } else if (lzone === 'grid') launchGame(list[li]);
+    } else if (lzone === 'grid') launchFromLibrary(list[li]);
     else if (lzone === 'side') {
       if (si === 0) { const r = await window.api.openMediaFolder('pictures'); if (!r.ok) toast(r.error); }
       else openSettings('controllers');
@@ -1324,6 +1402,10 @@
     }
   }
   document.querySelectorAll('.stab').forEach(b => b.addEventListener('click', () => { lzone = 'tabs'; setStab(b.dataset.s); }));
+  $('#lib-search').addEventListener('input', e => {
+    libQuery = e.target.value; li = 0; buildGrid(); renderLib();
+  });
+  $('#lib-search').addEventListener('focus', () => { lzone = 'toolbar'; libToolIdx = 0; renderLib(); });
   sideTiles.forEach((t, i) => t.addEventListener('click', () => { if (si === i && lzone === 'side') activateLib(); else { si = i; lzone = 'side'; renderLib(); } }));
   $('#sortbtn').addEventListener('click', cycleSort);
   $('#refbtn').addEventListener('click', rescan);
@@ -2416,13 +2498,25 @@
   };
   addEventListener('click', event => {
     if (!event.detail || !(event.target instanceof Element)) return;
-    const target = event.target.closest('button:not(:disabled), .tile, .gtile, .scard');
+    const target = event.target.closest('button:not(:disabled), .tile, .gtile, .lib-row, .scard');
     if (!target || target.id === 'back' || target.id === 'explore-back' || target.id === 'store-back') return;
     playSystemSound('select');
   });
   addEventListener('keydown', e => {
     const k = e.key;
     if (e.target instanceof HTMLInputElement) {
+      if (e.target.id === 'lib-search') {
+        if (k === 'Escape') {
+          e.preventDefault();
+          e.target.value = ''; libQuery = ''; li = 0; buildGrid();
+          e.target.blur(); lzone = 'toolbar'; renderLib();
+        } else if (k === 'Enter' || k === 'ArrowDown') {
+          e.preventDefault(); e.target.blur();
+          if (list.length) { lzone = 'grid'; li = 0; } else lzone = 'toolbar';
+          renderLib();
+        } else if (k === 'ArrowUp') { e.preventDefault(); e.target.blur(); lzone = 'tabs'; renderLib(); }
+        return;
+      }
       if (k === 'Escape') { e.preventDefault(); goBack(); }
       else if (k === 'Enter') { e.preventDefault(); if (overlay === 'profile') $('#profile-save').click(); else if (overlay === 'gameform') $('#gf-save').click(); else if (overlay === 'search') document.querySelector('#search-results .search-row')?.click(); }
       return;
