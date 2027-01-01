@@ -166,15 +166,31 @@
             <div class="level-bar"><div id="profile-level-fill"></div></div>
             <span id="profile-points"></span>
           </div>
-          <div id="profile-stats" class="profile-stats"></div>
         </div>
         <button id="profile-close" class="pillbtn">Volver</button>
       </div>
-      <h2 class="profile-h2">Trofeos locales</h2>
-      <p class="profile-note">Se ganan con lo que el launcher registra en esta PC: inicios de juego y tu biblioteca. No son trofeos de PlayStation ni de las tiendas.</p>
-      <div id="trophy-grid"></div>
-      <h2 class="profile-h2">Jugados recientemente</h2>
-      <div id="profile-recent"></div>
+      <nav class="profile-tabs" aria-label="Secciones del perfil">
+        <button class="profile-tab active" data-ptab="resumen">Resumen</button>
+        <button class="profile-tab" data-ptab="juegos">Juegos</button>
+        <button class="profile-tab" data-ptab="trofeos">Trofeos</button>
+      </nav>
+      <div class="profile-pane" data-ppane="resumen">
+        <div id="profile-stats" class="profile-cards"></div>
+        <h2 class="profile-h2">Elige tu avatar</h2>
+        <div id="avatar-picker" aria-label="Avatares para elegir"></div>
+        <p class="profile-note">O toca tu foto para subir una imagen tuya.</p>
+      </div>
+      <div class="profile-pane" data-ppane="juegos" hidden>
+        <h2 class="profile-h2">Jugados recientemente</h2>
+        <div id="profile-recent"></div>
+      </div>
+      <div class="profile-pane" data-ppane="trofeos" hidden>
+        <div id="trophy-summary"></div>
+        <div id="trophy-cards" aria-label="Tarjetas de trofeos"></div>
+        <h2 class="profile-h2">Trofeos locales</h2>
+        <p class="profile-note">Se ganan con lo que el launcher registra en esta PC: inicios de juego y tu biblioteca. No son trofeos de PlayStation ni de las tiendas.</p>
+        <div id="trophy-grid"></div>
+      </div>
     </div>
   </section>
 
@@ -211,14 +227,49 @@
     </div>
   </div>
 
-  <div id="search" class="modal" hidden>
-    <div class="modal-card search-card" role="dialog" aria-modal="true" aria-labelledby="search-title">
-      <h2 id="search-title">Buscar juegos</h2>
-      <input id="search-input" maxlength="60" placeholder="Escribe el nombre de un juego" aria-label="Buscar juegos">
-      <div id="search-results"></div>
-      <div class="modal-actions"><button id="search-close" class="pillbtn">Cerrar</button></div>
+  <section id="search" aria-label="Buscar" hidden>
+    <div class="search-top">
+      <button class="ico back" id="search-close" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+      <div class="search-pill">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9a9da3" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+        <input id="search-input" maxlength="60" placeholder="Buscar juegos, apps y más" aria-label="Buscar juegos y apps">
+        <button id="search-mic" aria-label="Buscar por voz"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c9ccd2" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      </div>
     </div>
-  </div>
+    <h2 id="search-heading">Tendencias</h2>
+    <div id="search-results"></div>
+  </section>
+
+  <section id="detail" aria-label="Ficha" hidden>
+    <div id="detail-bg"></div>
+    <div class="detail-shade"></div>
+    <button class="ico back" id="detail-back" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+    <div class="detail-main">
+      <div id="detail-store"></div>
+      <h2 id="detail-title"></h2>
+      <p id="detail-meta"></p>
+      <div class="detail-actions">
+        <button class="btn play" id="detail-open">Abrir en la tienda</button>
+        <button class="btn detail-wish" id="detail-wish" aria-label="Agregar a tu lista de deseos">♡ Lista de deseos</button>
+      </div>
+    </div>
+    <div id="detail-strip" aria-label="Más como este"></div>
+  </section>
+
+  <section id="all-apps" aria-label="Todas las apps" hidden>
+    <div class="all-apps-head">
+      <button class="ico back" id="all-apps-back" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+      <h2>Biblioteca de apps</h2>
+    </div>
+    <div id="all-apps-grid"></div>
+  </section>
+
+  <section id="control-center" aria-label="Centro de control" hidden>
+    <div id="cc-panel" hidden></div>
+    <div id="cc-cards" aria-label="Tarjetas del centro de control"></div>
+    <nav id="cc-bar" aria-label="Accesos rápidos"></nav>
+    <div id="cc-hint">Centro de control · Inicio o botón guía del mando para cerrar</div>
+  </section>
 
   <section id="settings" aria-label="Ajustes del sistema" hidden>
     <div class="settings-head">

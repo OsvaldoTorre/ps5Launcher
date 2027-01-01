@@ -3,7 +3,7 @@
 // (△ ○ ✕ □) que se dibujan, resplandor y entrada suave al menú.
 // Sin assets ni logos de PlayStation. Saltable con tecla, clic o mando.
 (() => {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || localStorage.getItem('reduceMotion') === 'on';
 
   // ---------- Partículas ambientales del menú ----------
   const ambient = document.createElement('canvas');
@@ -85,12 +85,80 @@
     if (done) return;
     done = true;
     cancelAnimationFrame(raf);
-    boot.classList.add('boot-out');
-    document.body.classList.remove('booting');
-    document.body.classList.add('section-enter');
-    setTimeout(() => boot.remove(), 750);
     removeEventListener('keydown', skip, true);
     removeEventListener('pointerdown', skip, true);
+    showWelcome();
+  }
+  // Bienvenida con usuario, como el inicio de consola del video:
+  // partículas, «Bienvenido de nuevo», tu avatar en círculo y entrar.
+  function showWelcome() {
+    boot.innerHTML = `
+      <canvas id="boot-canvas" width="1326" height="764" aria-hidden="true"></canvas>
+      <div class="welcome-center">
+        <h1 class="welcome-title">Bienvenido de nuevo</h1>
+        <div class="welcome-users">
+          <button class="welcome-user" id="welcome-enter" aria-label="Entrar">
+            <span class="welcome-avatar"><img id="welcome-avatar-img" src="assets/avatar.png" alt=""></span>
+            <span class="welcome-name" id="welcome-name">Jugador</span>
+          </button>
+          <button class="welcome-user add" id="welcome-add" aria-label="Editar perfil">
+            <span class="welcome-avatar plus">+</span>
+            <span class="welcome-name">Perfil</span>
+          </button>
+        </div>
+        <div class="boot-hint">Pulsa cualquier tecla o botón para entrar</div>
+      </div>`;
+    boot.classList.add('welcome');
+    window.api?.getProfile?.().then(profile => {
+      if (!profile) return;
+      if (profile.name) boot.querySelector('#welcome-name').textContent = profile.name;
+      if (profile.avatar) boot.querySelector('#welcome-avatar-img').src = profile.avatar;
+    }).catch(() => {});
+    const wctx = boot.querySelector('#boot-canvas').getContext('2d');
+    const stars = Array.from({ length: 130 }, () => ({
+      x: Math.random() * 1326, y: Math.random() * 764,
+      r: .6 + Math.random() * 1.9, s: .04 + Math.random() * .18,
+      phase: Math.random() * Math.PI * 2
+    }));
+    let entered = false, wraf = 0;
+    function drawStars(now) {
+      if (entered) return;
+      wraf = requestAnimationFrame(drawStars);
+      wctx.clearRect(0, 0, 1326, 764);
+      const glow = wctx.createRadialGradient(663, 330, 0, 663, 330, 620);
+      glow.addColorStop(0, 'rgba(46,92,190,.34)');
+      glow.addColorStop(.55, 'rgba(18,42,110,.16)');
+      glow.addColorStop(1, 'rgba(0,0,16,0)');
+      wctx.fillStyle = glow;
+      wctx.fillRect(0, 0, 1326, 764);
+      for (const star of stars) {
+        star.y -= star.s; star.phase += .02;
+        if (star.y < -4) { star.y = 768; star.x = Math.random() * 1326; }
+        const alpha = .25 + .6 * (0.5 + 0.5 * Math.sin(star.phase));
+        wctx.beginPath();
+        wctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+        wctx.fillStyle = `rgba(205,225,255,${alpha.toFixed(3)})`;
+        wctx.fill();
+      }
+      const pad = navigator.getGamepads?.().find(Boolean);
+      if (pad && pad.buttons.some(b => b.pressed)) enter(false);
+    }
+    function enter(openProfile) {
+      if (entered) return;
+      entered = true;
+      cancelAnimationFrame(wraf);
+      removeEventListener('keydown', onKey, true);
+      boot.classList.add('boot-out');
+      document.body.classList.remove('booting');
+      document.body.classList.add('section-enter');
+      setTimeout(() => boot.remove(), 750);
+      if (openProfile) dispatchEvent(new CustomEvent('launcher:open-profile'));
+    }
+    function onKey(event) { event.preventDefault(); event.stopPropagation(); enter(false); }
+    addEventListener('keydown', onKey, true);
+    boot.querySelector('#welcome-enter').addEventListener('click', () => enter(false));
+    boot.querySelector('#welcome-add').addEventListener('click', () => enter(true));
+    wraf = requestAnimationFrame(drawStars);
   }
   // La tecla que salta el inicio no debe llegar al menú (no lanzar nada)
   function skip(event) { event.preventDefault(); event.stopPropagation(); finish(); }

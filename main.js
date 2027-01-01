@@ -26,11 +26,31 @@ function readPlayed() {
   }
   return out;
 }
+// Avatares de colores con formas, generados aquí (sin assets de terceros).
+const AVATAR_PRESETS = {
+  azul: ['#2b5bff', '#0a1e5c', '△'], verde: ['#1db954', '#06351a', '○'],
+  naranja: ['#f47521', '#5c2403', '×'], violeta: ['#772ce8', '#2a0a5c', '□'],
+  rosa: ['#e83e8c', '#5c0d33', '△'], turquesa: ['#0e9f8a', '#04332c', '○'],
+  dorado: ['#f2c230', '#5c4303', '×'], gris: ['#8b8e94', '#26282e', '□']
+};
+function avatarPresetUri(id) {
+  const preset = AVATAR_PRESETS[id];
+  if (!preset) return '';
+  const [a, b, shape] = preset;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'>`
+    + `<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>`
+    + `<stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs>`
+    + `<rect width='256' height='256' fill='url(#g)'/>`
+    + `<text x='128' y='168' font-size='130' text-anchor='middle' fill='rgba(255,255,255,.92)' font-family='sans-serif'>${shape}</text></svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
 function readProfile() {
   const p = readJson(profileFile(), {});
   return {
     name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Jugador',
-    avatar: typeof p.avatar === 'string' && fs.existsSync(p.avatar) ? pathToFileURL(p.avatar).href : '',
+    avatar: typeof p.avatar === 'string' && fs.existsSync(p.avatar)
+      ? pathToFileURL(p.avatar).href : avatarPresetUri(p.avatarPreset),
+    avatarPreset: AVATAR_PRESETS[p.avatarPreset] ? p.avatarPreset : '',
     customized: !!p.customized
   };
 }
@@ -127,10 +147,12 @@ ipcMain.handle('games:rescan', () => loadGames(true));
 // ---------- Perfil y juegos agregados desde la interfaz ----------
 ipcMain.handle('profile:get', () => ({ ...readProfile(), played: readPlayed() }));
 ipcMain.handle('profile:save', (_e, data) => {
-  const name = String(data?.name || '').trim().slice(0, 40);
-  if (!name) return { ok: false, error: 'Escribe un nombre.' };
   const prev = readJson(profileFile(), {});
-  writeJson(profileFile(), { ...prev, name, customized: true });
+  const name = String(data?.name || prev.name || '').trim().slice(0, 40);
+  if (!name) return { ok: false, error: 'Escribe un nombre.' };
+  const next = { ...prev, name, customized: true };
+  if (AVATAR_PRESETS[data?.avatarPreset]) { next.avatarPreset = data.avatarPreset; delete next.avatar; }
+  writeJson(profileFile(), next);
   return { ok: true, profile: readProfile() };
 });
 async function pickFile(event, { title, filters }) {
@@ -146,7 +168,8 @@ ipcMain.handle('profile:avatar', async e => {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
   const prev = readJson(profileFile(), {});
-  writeJson(profileFile(), { ...prev, avatar: dest, customized: true });
+  const next = { ...prev, avatar: dest, customized: true }; delete next.avatarPreset;
+  writeJson(profileFile(), next);
   return { ok: true, profile: readProfile() };
 });
 ipcMain.handle('game:pick-exe', e => pickFile(e, {

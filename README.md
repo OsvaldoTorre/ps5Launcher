@@ -56,6 +56,7 @@ La ventana se puede alternar entre pantalla completa y ventana con **F11**. El t
 | Volver a buscar juegos (en Biblioteca) | R |
 | Cambiar el orden (en Biblioteca) | S |
 | Alternar pantalla completa | F11 |
+| Centro de control | Inicio o F1 |
 
 También puedes seleccionar elementos con el mouse.
 
@@ -69,17 +70,21 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 | Actualizar / buscar de nuevo | X |
 | Cambiar el orden de la biblioteca | Y |
 | Cambiar pestaña de la biblioteca o salir de la sección | LB / RB |
+| Centro de control | Botón guía |
 
 ### Secciones principales
 
-- **Inicio animado** recreado desde cero: pantalla negra, partículas en órbita, formas △ ○ ✕ □ que se dibujan con resplandor y entrada suave a Games; se salta con cualquier tecla, clic o botón del mando y dura unos 3.6 s. El menú lleva partículas ambientales sutiles y cada sección entra con la fila y las tarjetas escalonadas, como en consola. Respeta «reducir movimiento» del sistema.
+- **Inicio animado** recreado desde cero: pantalla negra, partículas en órbita, formas △ ○ ✕ □ que se dibujan con resplandor y pantalla de bienvenida con tu avatar en círculo («Bienvenido de nuevo») antes de entrar a Games; se salta con cualquier tecla, clic o botón del mando. El menú lleva partículas ambientales sutiles y cada sección entra con la fila y las tarjetas escalonadas, como en consola. Respeta «reducir movimiento» del sistema y el ajuste propio en Accesibilidad.
 
 - **Games** muestra Welcome con widgets (almacenamiento, mando, trofeos, actividad reciente, galería multimedia y tu colección, con datos reales de esta PC), Explorar, juegos detectados como instalados, Biblioteca y Tienda.
 - **Biblioteca** estilo Game Library de PS5: pestañas Tu colección, Instalado, Steam, Epic Games y GOG, tarjeta destacada de la colección y cuadrícula de portadas cuadradas; cambiar el orden y volver a escanear.
-- **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG.
-- **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games. Los precios pueden mostrarse en USD según los datos de las tiendas.
-- **Media** estilo PS5: fila de apps (YouTube, Netflix, Disney+, Prime Video, Spotify, Twitch, Crunchyroll) que se abren dentro del launcher, carpetas locales de Videos/Música/Capturas/Descargas con conteo real y tarjeta de tu media abajo a la derecha.
-- **Ajustes del sistema** como página completa estilo PS5: Pantalla, Sonido, Red, Mandos, Energía y Launcher. Como shell, permite abrir los ajustes del sistema operativo (Windows/Linux), cambiar volumen en Linux, ver red/mandos conectados y suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
+- **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG, con la primera tarjeta destacada ancha; al abrir una se ve su ficha con fondo, datos y lista de deseos local.
+- **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games, con oferta destacada ancha y ficha al abrir cada juego (precio, fecha y lista de deseos local guardada en esta PC). Los precios pueden mostrarse en USD según los datos de las tiendas.
+- **Media** estilo PS5: fila de apps (YouTube, Netflix, Disney+, Prime Video, Spotify, Twitch, Crunchyroll) que se abren dentro del launcher, mosaico «Todas las apps» con la cuadrícula completa, carpetas locales de Videos/Música/Capturas/Descargas con conteo real y tarjeta de tu media abajo a la derecha.
+- **Perfil** con pestañas Resumen, Juegos y Trofeos como en consola: tarjetas de trofeos/nivel/juegos/colección, selector de avatar en círculos (o tu foto), jugados recientemente en filas, y trofeos con resumen, tarjetas en fila y lista con progreso.
+- **Buscar** a pantalla completa: píldora de búsqueda arriba y cuadrícula de tendencias con juegos y apps; al escribir filtra en vivo.
+- **Centro de control** inferior como el de consola (tecla Inicio, F1, botón guía del mando o clic en el reloj): tarjetas de actividad, trofeos, almacenamiento, mando, media y tienda, barra de accesos rápidos y paneles de notificaciones locales y sonido.
+- **Ajustes del sistema** como página completa estilo PS5: Accesibilidad, Red, Pantalla y video, Sonido, Almacenamiento (barra de espacio usado/libre), Accesorios, Notificaciones, Capturas y galería, Energía y Launcher. Como shell, permite abrir los ajustes del sistema operativo (Windows/Linux), cambiar volumen en Linux, ver red/mandos conectados y suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
 
 Si no se encuentra ningún juego instalado ni agregado manualmente, se muestran juegos de ejemplo desde `games.demo.json`. Estos ejemplos son solo visuales y no se pueden iniciar.
 
