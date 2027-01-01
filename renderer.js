@@ -53,7 +53,7 @@
   let storeZone = 'filters', storeHeaderIdx = 0, storeFilter = 'all', storeFilterIdx = 0, storeIndex = 0;
   let previewIndex = 0, actIdx = 0, widgetIdx = 0;
   let mediaIdx = 0, mediaCardIdx = 0, mediaBtn = 0, mediaCounts = {};
-  let settingsCat = 0, settingsRow = 0, settingsZone = 'cats', osInfo = null;
+  let settingsCat = 0, settingsRow = 0, settingsZone = 'cats', settingsAction = 0, osInfo = null;
   let launcherSounds = localStorage.getItem('launcherSounds') !== 'off';
   const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Más jugados', 'Instalados primero', 'Tienda'];
   const STABS = ['owned', 'installed', 'steam', 'epic', 'gog', 'xbox'];
@@ -1550,8 +1550,10 @@
   }
   function activateOverlay() {
     if (overlay === 'settings') {
-      if (settingsZone === 'cats') { settingsZone = 'rows'; settingsRow = 0; paintSettings(); return; }
-      document.querySelectorAll('#settings-rows .settings-row')[settingsRow]?.click();
+      if (settingsZone === 'cats') { settingsZone = 'rows'; settingsRow = 0; settingsAction = 0; paintSettings(); return; }
+      const rowEl = document.querySelectorAll('#settings-rows .settings-row')[settingsRow];
+      const iconBtn = rowEl?.querySelector('.icon-btn.focused') || rowEl?.querySelector('.icon-btn');
+      (iconBtn || rowEl)?.click();
       return;
     }
     const node = overlayFocus[overlayIdx];
@@ -1991,17 +1993,17 @@
         rows.push(row('Cuentas anteriores de ' + a.name, a.migrationNotice, 'Aviso', null));
       for (const entry of a.accounts || []) {
         const busy = accountsBusy === a.id + ':' + entry.key;
+        const who = entry.accountName || a.name;
         rows.push(row(`${a.name} · ${entry.accountName || 'Cuenta sin nombre'}`,
-          accountEntryText(entry), busy ? '…' : 'Sincronizar',
-          () => syncAccount(a, entry)));
+          accountEntryText(entry), '', null, false, [
+            { icon: 'sync', label: `Sincronizar ${who}`, busy, run: () => syncAccount(a, entry) },
+            { icon: 'disconnect', label: `Desconectar ${who}`, danger: true, run: () => confirmDisconnect(a, entry) }
+          ]));
         if (a.optional.length)
           rows.push(row(`Credenciales de ${entry.accountName || a.name}`,
             'API key y usuario de Steam de esta cuenta, cifrados en esta PC.',
             entry.hasOptional?.apiKey || entry.hasOptional?.loginName ? 'Cambiar' : 'Pegar',
             () => openCredentials(a, entry)));
-        rows.push(row(`Desconectar ${entry.accountName || a.name}`,
-          'Borra esta cuenta, su sesión guardada y su biblioteca del launcher. Las demás plataformas no se tocan.', '›',
-          () => confirmDisconnect(a, entry), true));
       }
       rows.push(row(accountCount ? 'Cambiar cuenta de ' + a.name : 'Conectar cuenta de ' + a.name,
         accountCount
@@ -2026,7 +2028,7 @@
     const disp = (info.displays || []).find(d => d.primary) || (info.displays || [])[0];
     const vol = info.volume;
     const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
-    const row = (title, sub, value, action, danger) => ({ title, sub, value, action, danger });
+    const row = (title, sub, value, action, danger, actions) => ({ title, sub, value, action, danger, actions });
     switch (SETTINGS_CATS[settingsCat].id) {
       case 'accounts': return accountRows(row);
       case 'screen': return [
@@ -2129,6 +2131,23 @@
     try { osInfo = await window.api.osInfo(); } catch { osInfo = null; }
     try { window.__fsState = await window.api.isFullscreen() ? 'Activada' : 'Desactivada'; } catch {}
   }
+  // Iconos minimalistas de línea para acciones de cuenta.
+  const LINE_ICONS = {
+    sync: '<polyline points="21 4 21 10 15 10"/><polyline points="3 20 3 14 9 14"/><path d="M5.1 9a8 8 0 0 1 13.2-3L21 10M3 14l2.7 4A8 8 0 0 0 18.9 15"/>',
+    disconnect: '<path d="M18.4 6.6a8 8 0 1 1-12.8 0"/><line x1="12" y1="3" x2="12" y2="12"/>'
+  };
+  function lineIcon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = LINE_ICONS[name] || '';
+    return svg;
+  }
   function paintSettings() {
     const cats = $('#settings-cats');
     cats.replaceChildren();
@@ -2148,12 +2167,34 @@
     const box = $('#settings-rows');
     box.replaceChildren();
     rows.forEach((r, i) => {
-      const b = el('button', 'settings-row' + (r.danger ? ' danger' : '') +
+      const b = el(r.actions ? 'div' : 'button', 'settings-row' + (r.danger ? ' danger' : '') +
         (settingsZone === 'rows' && i === settingsRow ? ' focused' : ''));
       const main = el('span', 'row-main');
       main.append(el('span', 'row-title', r.title));
       if (r.sub) main.append(el('span', 'row-sub', r.sub));
-      b.append(main, el('span', 'row-value', r.value || ''));
+      b.append(main);
+      if (r.actions) {
+        const acts = el('span', 'row-actions');
+        r.actions.forEach((act, j) => {
+          const btn = el('button', 'icon-btn' + (act.danger ? ' danger' : '') + (act.busy ? ' busy' : '') +
+            (settingsZone === 'rows' && i === settingsRow && j === settingsAction ? ' focused' : ''));
+          btn.type = 'button';
+          btn.title = act.label;
+          btn.setAttribute('aria-label', act.label);
+          if (act.busy) btn.disabled = true;
+          btn.append(lineIcon(act.icon));
+          btn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            settingsRow = i; settingsZone = 'rows'; settingsAction = j;
+            act.run();
+            paintSettings();
+          });
+          acts.append(btn);
+        });
+        b.append(acts);
+      } else {
+        b.append(el('span', 'row-value', r.value || ''));
+      }
       if (r.bar != null) {
         const wrap = el('span', 'storage-bar-wrap');
         const bar = el('span', 'storage-bar');
@@ -2181,12 +2222,17 @@
   }
   function moveSettings(dx, dy) {
     if (settingsZone === 'cats') {
-      if (dy) { settingsCat = clamp(settingsCat + dy, 0, SETTINGS_CATS.length - 1); settingsRow = 0; }
+      if (dy) { settingsCat = clamp(settingsCat + dy, 0, SETTINGS_CATS.length - 1); settingsRow = 0; settingsAction = 0; }
       if (dx > 0) settingsZone = 'rows';
     } else {
-      const count = settingsRows().length;
-      if (dy) settingsRow = clamp(settingsRow + dy, 0, Math.max(0, count - 1));
-      if (dx < 0) settingsZone = 'cats';
+      const rows = settingsRows();
+      if (dy) { settingsRow = clamp(settingsRow + dy, 0, Math.max(0, rows.length - 1)); settingsAction = 0; }
+      const acts = rows[settingsRow]?.actions;
+      if (dx > 0 && acts) settingsAction = clamp(settingsAction + 1, 0, acts.length - 1);
+      if (dx < 0) {
+        if (acts && settingsAction > 0) settingsAction--;
+        else settingsZone = 'cats';
+      }
     }
     paintSettings();
     playScrollSound();

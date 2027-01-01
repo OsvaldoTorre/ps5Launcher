@@ -908,6 +908,20 @@ body.reduce-motion #ambient-particles{display:none}
 
 .settings-row .row-main{flex:1}
 .settings-row.info-row{cursor:default;background:rgba(255,255,255,.09)}
+/* Botones minimalistas de icono de línea: sincronizar / desconectar */
+.row-actions{display:flex;gap:10px;flex:none;align-items:center}
+.icon-btn{width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.22);
+  background:rgba(255,255,255,.06);color:#d7dae0;cursor:pointer;display:grid;place-items:center;
+  transition:background .15s ease,transform .15s ease,box-shadow .15s ease}
+.icon-btn svg{width:20px;height:20px;display:block}
+.icon-btn:hover{background:rgba(255,255,255,.16);color:#fff}
+.icon-btn.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff;transform:scale(1.06)}
+.icon-btn.danger{color:#ff9aa4}
+.icon-btn.danger:hover{background:rgba(255,90,110,.18);color:#ffb3bb}
+.icon-btn.danger.focused{background:#ff5a6e;color:#fff;box-shadow:0 0 0 2px #ffb3bb}
+.icon-btn.busy svg{animation:icon-spin 1s linear infinite}
+.icon-btn[disabled]{opacity:.55;cursor:default}
+@keyframes icon-spin{to{transform:rotate(360deg)}}
 #search-results,#trophy-cards,.profile-scroll{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
 #search-results::-webkit-scrollbar,#trophy-cards::-webkit-scrollbar,.profile-scroll::-webkit-scrollbar{width:6px;height:6px}
 #search-results::-webkit-scrollbar-thumb,#trophy-cards::-webkit-scrollbar-thumb,.profile-scroll::-webkit-scrollbar-thumb{border-radius:3px;background:rgba(255,255,255,.28)}
