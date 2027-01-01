@@ -56,7 +56,6 @@
   let settingsCat = 0, settingsRow = 0, settingsZone = 'cats', osInfo = null;
   let launcherSounds = localStorage.getItem('launcherSounds') !== 'off';
   const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Más jugados', 'Instalados primero', 'Tienda'];
-  const PLATFORM_TABS = ['steam', 'epic', 'gog', 'xbox'];
   const STABS = ['owned', 'installed', 'steam', 'epic', 'gog', 'xbox'];
   const EXPLORE_FILTERS = ['all', 'steam', 'epic', 'gog'];
   const PREVIEW_LIMIT = 5;
@@ -1155,7 +1154,7 @@
     }
     return -1;
   }
-  const isPlatformList = () => PLATFORM_TABS.includes(stab);
+  const isPlatformTab = () => ['steam', 'epic', 'gog', 'xbox'].includes(stab);
   const platformOwners = g => (g.owners || []).filter(o => o.store === stab);
   const normalizeText = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function buildList() {
@@ -1181,19 +1180,11 @@
     gog: ['GOG', 'Tu colección de GOG'],
     xbox: ['Xbox', 'Tu colección de Xbox · biblioteca y logros']
   };
-  function formatPlaytime(g) {
-    if (g.playtimeMinutes) {
-      const h = g.playtimeMinutes / 60;
-      return (h >= 10 ? Math.round(h) : Math.round(h * 10) / 10) + ' h jugadas';
-    }
-    if (g.launches) return g.launches + (g.launches === 1 ? ' inicio' : ' inicios');
-    return 'Sin jugar todavía';
-  }
-  // En la lista de una plataforma el juego se abre con la cuenta dueña de
+  // En la pestaña de una plataforma el juego se abre con la cuenta dueña de
   // esa plataforma; si lo tienen varias cuentas de la misma, se elige.
   function launchFromLibrary(g) {
     if (!g) return;
-    if (isPlatformList()) {
+    if (isPlatformTab()) {
       const owners = platformOwners(g);
       if (owners.length === 1) return launchGame(g, owners[0].accountKey);
       if (owners.length > 1) return chooseOwner(g, owners);
@@ -1205,71 +1196,36 @@
     grid.replaceChildren();
     const [sectionTitle, sectionSub] = LIB_SECTIONS[stab] || LIB_SECTIONS.owned;
     $('#lib-section').textContent = sectionTitle;
-    grid.classList.toggle('lib-list', isPlatformList());
-    if (isPlatformList()) {
-      // Lista estilo PS5 al entrar en cada plataforma.
-      const head = el('div', 'lib-row-head');
-      head.append(el('span', 'lrh-game', 'Juego'), el('span', 'lrh-account', 'Cuenta'),
-        el('span', 'lrh-state', 'Estado'), el('span', 'lrh-time', 'Tiempo jugado'));
-      grid.append(head);
-      list.forEach((g, i) => {
-        const owners = platformOwners(g);
-        const account = owners.map(o => o.accountName).filter(Boolean).join(' · ')
-          || ('Cuenta de ' + (STORE_NAME[stab] || stab));
-        const row = el('div', 'lib-row' + (isInstalled(g) ? '' : ' off'));
-        row.setAttribute('role', 'button');
-        row.setAttribute('aria-label', g.title + ', ' + account + ', ' + (isInstalled(g) ? 'instalado' : 'no instalado'));
-        const coverBox = el('span', 'lib-row-cover');
-        coverBox.append(makeCover(g));
-        const main = el('span', 'lib-row-main');
-        main.append(el('span', 'lib-row-title', g.title),
-          el('span', 'lib-row-sub', (STORE_NAME[stab] || stab) + (owners.length > 1 ? ' · ' + owners.length + ' cuentas' : '')));
-        const state = el('span', 'lib-row-state ' + (isInstalled(g) ? 'on' : 'off'),
-          isInstalled(g) ? 'Instalado' : 'No instalado');
-        if (!isInstalled(g)) {
-          const d = el('span', 'lib-row-dl');
-          d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>';
-          state.prepend(d);
-        }
-        row.append(coverBox, main, el('span', 'lib-row-account', account), state,
-          el('span', 'lib-row-time', formatPlaytime(g)), el('span', 'lib-row-go', '›'));
-        row.addEventListener('click', () => { li = i; lzone = 'grid'; renderLib(); launchFromLibrary(g); });
-        row.addEventListener('mouseenter', () => { if (li !== i || lzone !== 'grid') { li = i; lzone = 'grid'; renderLib(); } });
-        grid.append(row);
-      });
-      if (!list.length) grid.append(el('p', 'empty', libQuery.trim()
-        ? `Sin resultados para «${libQuery.trim()}» en ${sectionTitle}.`
-        : `No hay juegos de ${sectionTitle} todavía. Conecta tu cuenta en Ajustes → Usuarios y cuentas y sincroniza tu biblioteca.`));
-    } else {
-      const featured = el('div', 'lib-featured');
-      const featShapes = el('div', 'lib-featured-shapes');
-      featShapes.innerHTML = '<span>△</span><span>○</span><span>×</span><span>□</span>';
-      featured.append(featShapes,
-        el('div', 'lib-featured-title', sectionTitle.toUpperCase()),
-        el('div', 'lib-featured-sub', sectionSub + ' · ' + list.length + (list.length === 1 ? ' juego' : ' juegos')));
-      grid.append(featured);
-      list.forEach((g, i) => {
-        const t = el('div', 'gtile' + (isInstalled(g) ? '' : ' off'));
-        t.append(makeCover(g));
-        if (g.store) t.append(el('span', 'gbadge', STORE_NAME[g.store] || g.store));
-        if (!isInstalled(g)) { const d = el('span', 'gdl'); d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>'; t.append(d); }
-        t.append(el('div', 'glabel', g.title));
-        if (g.manual) {
-          const actions = el('span', 'gtile-actions');
-          const edit = el('button', '', '✎'); edit.title = 'Editar juego'; edit.setAttribute('aria-label', 'Editar ' + g.title);
-          edit.addEventListener('click', e => { e.stopPropagation(); openGameForm(g); });
-          const remove = el('button', '', '🗑'); remove.title = 'Quitar juego'; remove.setAttribute('aria-label', 'Quitar ' + g.title);
-          remove.addEventListener('click', e => { e.stopPropagation(); confirmRemoveGame(g); });
-          actions.append(edit, remove);
-          t.append(actions);
-        }
-        t.addEventListener('click', () => { if (li === i && lzone === 'grid') activateLib(); else { li = i; lzone = 'grid'; renderLib(); } });
-        grid.append(t);
-      });
-      if (!list.length) grid.append(el('p', 'empty', libQuery.trim()
-        ? `Sin resultados para «${libQuery.trim()}» en ${sectionTitle}.`
+    const featured = el('div', 'lib-featured');
+    const featShapes = el('div', 'lib-featured-shapes');
+    featShapes.innerHTML = '<span>△</span><span>○</span><span>×</span><span>□</span>';
+    featured.append(featShapes,
+      el('div', 'lib-featured-title', sectionTitle.toUpperCase()),
+      el('div', 'lib-featured-sub', sectionSub + ' · ' + list.length + (list.length === 1 ? ' juego' : ' juegos')));
+    grid.append(featured);
+    list.forEach((g, i) => {
+      const t = el('div', 'gtile' + (isInstalled(g) ? '' : ' off'));
+      t.append(makeCover(g));
+      if (g.store) t.append(el('span', 'gbadge', STORE_NAME[g.store] || g.store));
+      if (!isInstalled(g)) { const d = el('span', 'gdl'); d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>'; t.append(d); }
+      t.append(el('div', 'glabel', g.title));
+      if (g.manual) {
+        const actions = el('span', 'gtile-actions');
+        const edit = el('button', '', '✎'); edit.title = 'Editar juego'; edit.setAttribute('aria-label', 'Editar ' + g.title);
+        edit.addEventListener('click', e => { e.stopPropagation(); openGameForm(g); });
+        const remove = el('button', '', '🗑'); remove.title = 'Quitar juego'; remove.setAttribute('aria-label', 'Quitar ' + g.title);
+        remove.addEventListener('click', e => { e.stopPropagation(); confirmRemoveGame(g); });
+        actions.append(edit, remove);
+        t.append(actions);
+      }
+      t.addEventListener('click', () => { if (li === i && lzone === 'grid') activateLib(); else { li = i; lzone = 'grid'; renderLib(); } });
+      grid.append(t);
+    });
+    if (!list.length) grid.append(el('p', 'empty', libQuery.trim()
+      ? `Sin resultados para «${libQuery.trim()}» en ${sectionTitle}.`
+      : isPlatformTab()
+        ? `No hay juegos de ${sectionTitle} todavía. Agrega tu cuenta en Ajustes → Usuarios y cuentas → ${sectionTitle} → Agregar cuenta.`
         : 'No hay juegos aquí todavía. Instala uno desde Steam, Epic o GOG, o agrega uno de PC con el botón «Agregar juego».'));
-    }
     $('#count').textContent = list.length + (list.length === 1 ? ' juego' : ' juegos');
     $('#sortlabel').textContent = 'Ordenar por: ' + SORTS[sortMode];
     li = clamp(li, 0, Math.max(0, list.length - 1));
@@ -1296,13 +1252,10 @@
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('active', b.dataset.s === stab));
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('controller-focus',
       active && lzone === 'tabs' && b.dataset.s === stab));
-    [...grid.querySelectorAll('.gtile, .lib-row')].forEach((t, i) => t.classList.toggle('sel', i === li));
+    [...grid.querySelectorAll('.gtile')].forEach((t, i) => t.classList.toggle('sel', i === li));
     sideTiles.forEach((t, i) => t.classList.toggle('sel', i === si));
     storeCards.forEach((t, i) => t.classList.toggle('sel', i === storeIdx));
-    // Lista: filas de 92 + 12 de separación tras la cabecera de columnas.
-    grid.style.transform = isPlatformList()
-      ? `translateY(${-Math.max(0, li - 3) * 104}px)`
-      : `translateY(${-Math.max(0, libPos(li).row - 1) * 206}px)`;
+    grid.style.transform = `translateY(${-Math.max(0, libPos(li).row - 1) * 206}px)`;
   }
   function setStab(s) {
     stab = s; li = 0;
@@ -1349,10 +1302,6 @@
       if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 3);
       if (dy < 0) lzone = 'tabs';
       else if (dy > 0) { if (n) { lzone = 'grid'; li = 0; } }
-    } else if (lzone === 'grid' && isPlatformList()) {
-      if (dy < 0) { if (li > 0) li--; else lzone = 'toolbar'; }
-      else if (dy > 0) li = Math.min(n - 1, li + 1);
-      else if (dx) li = clamp(li + dx * 5, 0, Math.max(0, n - 1));
     } else if (lzone === 'grid') {
       const { row: r, col } = libPos(li);
       if (dx) {
@@ -2033,8 +1982,11 @@
       'Steam, Epic Games, GOG y Xbox de este usuario. Al jugar, la sesión de la plataforma cambia a su cuenta.',
       '⌂', null));
     for (const a of Object.values(accountsState)) {
-      rows.push(row(a.name, accountStatusText(a), a.connected ? (a.accounts || []).length + ' cuentas' : 'Conectar',
-        a.connected ? null : () => connectAccount(a)));
+      const accountCount = (a.accounts || []).length;
+      rows.push(row(a.name,
+        accountCount ? accountStatusText(a) : 'Sin cuentas conectadas. Agrega tu cuenta para unir su biblioteca.',
+        accountCount ? accountCount + (accountCount === 1 ? ' cuenta' : ' cuentas') : 'Sin cuentas',
+        null));
       for (const entry of a.accounts || []) {
         const busy = accountsBusy === a.id + ':' + entry.key;
         rows.push(row(`${a.name} · ${entry.accountName || 'Cuenta sin nombre'}`,
@@ -2049,10 +2001,11 @@
           'Borra esta cuenta, su sesión guardada y su biblioteca del launcher. Las demás no se tocan.', '›',
           () => confirmDisconnect(a, entry), true));
       }
-      if (a.connected)
-        rows.push(row('Agregar otra cuenta de ' + a.name,
-          'Une su biblioteca a la tuya sin duplicar juegos. Cada juego entrará con la cuenta que lo tiene.',
-          accountsBusy === a.id ? '…' : '+', () => connectAccount(a)));
+      rows.push(row(accountCount ? 'Agregar otra cuenta de ' + a.name : 'Agregar cuenta de ' + a.name,
+        accountCount
+          ? 'Une su biblioteca a la tuya sin duplicar juegos. Cada juego entrará con la cuenta que lo tiene.'
+          : 'Inicia sesión en la página oficial de ' + a.name + '. Nunca se guarda tu contraseña.',
+        accountsBusy === a.id ? '…' : '+', () => connectAccount(a)));
       if (a.needs.length || (!a.connected && a.optional.length)) {
         const saved = a.needs.length ? a.hasCredentials : Object.values(a.hasOptional || {}).some(Boolean);
         rows.push(row('Credenciales de ' + a.name,
@@ -2498,7 +2451,7 @@
   };
   addEventListener('click', event => {
     if (!event.detail || !(event.target instanceof Element)) return;
-    const target = event.target.closest('button:not(:disabled), .tile, .gtile, .lib-row, .scard');
+    const target = event.target.closest('button:not(:disabled), .tile, .gtile, .scard');
     if (!target || target.id === 'back' || target.id === 'explore-back' || target.id === 'store-back') return;
     playSystemSound('select');
   });
