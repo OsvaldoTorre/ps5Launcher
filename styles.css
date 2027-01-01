@@ -906,3 +906,23 @@ body.reduce-motion #ambient-particles{display:none}
 #search-results::-webkit-scrollbar,#trophy-cards::-webkit-scrollbar,.profile-scroll::-webkit-scrollbar{width:6px;height:6px}
 #search-results::-webkit-scrollbar-thumb,#trophy-cards::-webkit-scrollbar-thumb,.profile-scroll::-webkit-scrollbar-thumb{border-radius:3px;background:rgba(255,255,255,.28)}
 #search-results::-webkit-scrollbar-track,#trophy-cards::-webkit-scrollbar-track,.profile-scroll::-webkit-scrollbar-track{background:transparent}
+
+/* ===== Usuarios del launcher: selector, crear usuario, cuentas por usuario ===== */
+.welcome-users{flex-wrap:wrap;justify-content:center;max-width:1180px;gap:44px}
+.welcome-user{background:none;border:0;color:#fff;cursor:pointer;font:inherit}
+.welcome-user.focused{transform:scale(1.07)}
+.welcome-user.focused .welcome-avatar{box-shadow:0 0 0 3px #fff,0 0 44px rgba(140,190,255,.75),0 18px 44px rgba(0,0,0,.55)}
+.welcome-user.focused .welcome-name{font-weight:500}
+.welcome-create{display:flex;flex-direction:column;align-items:center;gap:20px;animation:rise .5s both cubic-bezier(.2,.8,.2,1)}
+.welcome-create[hidden]{display:none!important}
+#welcome-new-name{width:420px;padding:14px 20px;border-radius:14px;border:1px solid rgba(255,255,255,.3);
+  background:rgba(255,255,255,.1);color:#fff;font-size:21px;text-align:center;outline:none}
+#welcome-new-name:focus{border-color:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
+#welcome-new-name::placeholder{color:rgba(255,255,255,.55)}
+.welcome-avatar-choices,#uf-avatar-choices{display:flex;gap:14px;flex-wrap:wrap}
+.welcome-avatar-choices .avatar-choice,#uf-avatar-choices .avatar-choice{width:62px;height:62px;font-size:26px;border:0;cursor:pointer}
+.welcome-create-actions{display:flex;gap:14px}
+.welcome-create-error{color:#ff9aa4;font-size:15px;min-height:20px;margin:0}
+.profile-user-actions{display:flex;gap:14px;margin-top:16px}
+
+.welcome-users[hidden]{display:none!important}

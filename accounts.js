@@ -19,8 +19,8 @@ const PLATFORMS = {
   steam: {
     name: 'Steam',
     needs: [], // OpenID no pide credenciales; la API key es opcional.
-    optional: ['apiKey'],
-    note: 'Sesión oficial de Steam. Sin API key usa tu perfil público; con tu API key (opcional) lee biblioteca y logros aunque el perfil sea privado.'
+    optional: ['apiKey', 'loginName'],
+    note: 'Sesión oficial de Steam. Sin API key usa tu perfil público; con tu API key (opcional) lee biblioteca y logros aunque el perfil sea privado. Tu usuario de Steam (no la contraseña) sirve para cambiar la sesión de Steam al jugar con este usuario del launcher.'
   },
   epic: {
     name: 'Epic Games',
@@ -38,10 +38,12 @@ const PLATFORMS = {
     note: 'Xbox es la más cerrada: biblioteca y logros, sin descarga directa. Necesita el Client ID de tu app registrada en Microsoft (redirect http://localhost) y sesión oficial de Microsoft.'
   }
 };
-const CRED_LABEL = { clientId: 'Client ID', clientSecret: 'Client Secret', apiKey: 'API key de Steam (opcional)' };
+const CRED_LABEL = { clientId: 'Client ID', clientSecret: 'Client Secret', apiKey: 'API key de Steam (opcional)', loginName: 'Tu usuario de Steam (no la contraseña)' };
 
 let userDataDir = '';
-let cache = null;
+let cache = null; // { users: { [userId]: { [platformId]: cuenta } } }
+let activeUserId = 'usuario-1';
+let migrationUserId = 'usuario-1';
 const file = () => path.join(userDataDir, 'accounts.json');
 
 function encrypt(text) {
@@ -59,52 +61,102 @@ function decrypt(value) {
   } catch {}
   return '';
 }
-function readAll() {
+function emptyAccount() {
+  return {
+    accountName: '', avatar: '', externalId: '', loginName: '',
+    connectedAt: 0, lastSync: 0, syncError: '', achievements: null,
+    games: [], tokenExpiresAt: 0,
+    secrets: { accessToken: '', refreshToken: '', clientId: '', clientSecret: '', apiKey: '' }
+  };
+}
+function hydrateAccount(a) {
+  const base = emptyAccount();
+  if (!a || typeof a !== 'object') return base;
+  return {
+    ...base,
+    accountName: a.accountName || '', avatar: a.avatar || '',
+    externalId: a.externalId || '', loginName: a.loginName || '',
+    connectedAt: a.connectedAt || 0, lastSync: a.lastSync || 0,
+    syncError: a.syncError || '', achievements: a.achievements || null,
+    games: Array.isArray(a.games) ? a.games : [],
+    tokenExpiresAt: a.tokenExpiresAt || 0,
+    secrets: {
+      accessToken: decrypt(a.secrets?.accessToken),
+      refreshToken: decrypt(a.secrets?.refreshToken),
+      clientId: decrypt(a.secrets?.clientId),
+      clientSecret: decrypt(a.secrets?.clientSecret),
+      apiKey: decrypt(a.secrets?.apiKey)
+    }
+  };
+}
+function hydrateUser(rawUser) {
+  const out = {};
+  for (const id of Object.keys(PLATFORMS)) out[id] = hydrateAccount(rawUser?.[id]);
+  return out;
+}
+// Cuentas por usuario del launcher: cada quien conecta las suyas y los
+// tokens quedan cifrados por usuario. El formato anterior (una sola
+// cuenta por plataforma) se migra al primer usuario sin perder nada.
+function readStore() {
   if (cache) return cache;
   let raw = {};
   try { raw = JSON.parse(fs.readFileSync(file(), 'utf8')); } catch {}
-  cache = {};
-  for (const id of Object.keys(PLATFORMS)) {
-    const a = raw[id] || {};
-    cache[id] = {
-      accountName: a.accountName || '',
-      avatar: a.avatar || '',
-      externalId: a.externalId || '',
-      connectedAt: a.connectedAt || 0,
-      lastSync: a.lastSync || 0,
-      syncError: a.syncError || '',
-      achievements: a.achievements || null, // { unlocked, total } o null si la plataforma no lo dio
-      games: Array.isArray(a.games) ? a.games : [],
-      secrets: {
-        accessToken: decrypt(a.secrets?.accessToken),
-        refreshToken: decrypt(a.secrets?.refreshToken),
-        clientId: decrypt(a.secrets?.clientId),
-        clientSecret: decrypt(a.secrets?.clientSecret),
-        apiKey: decrypt(a.secrets?.apiKey)
-      },
-      tokenExpiresAt: a.tokenExpiresAt || 0
-    };
+  cache = { users: {} };
+  if (raw && typeof raw.users === 'object' && raw.users) {
+    for (const [uid, rawUser] of Object.entries(raw.users)) cache.users[uid] = hydrateUser(rawUser);
+  } else if (raw && Object.keys(PLATFORMS).some(id => raw[id])) {
+    cache.users[migrationUserId] = hydrateUser(raw);
   }
+  if (!cache.users[activeUserId]) cache.users[activeUserId] = hydrateUser(null);
   return cache;
 }
+function readAll() {
+  const store = readStore();
+  if (!store.users[activeUserId]) store.users[activeUserId] = hydrateUser(null);
+  return store.users[activeUserId];
+}
 function saveAll() {
-  const out = {};
-  for (const [id, a] of Object.entries(readAll())) {
-    out[id] = {
-      accountName: a.accountName, avatar: a.avatar, externalId: a.externalId,
-      connectedAt: a.connectedAt, lastSync: a.lastSync, syncError: a.syncError,
-      achievements: a.achievements, games: a.games, tokenExpiresAt: a.tokenExpiresAt,
-      secrets: {
-        accessToken: encrypt(a.secrets.accessToken),
-        refreshToken: encrypt(a.secrets.refreshToken),
-        clientId: encrypt(a.secrets.clientId),
-        clientSecret: encrypt(a.secrets.clientSecret),
-        apiKey: encrypt(a.secrets.apiKey)
-      }
-    };
+  const store = readStore();
+  const out = { users: {} };
+  for (const [uid, platforms] of Object.entries(store.users)) {
+    out.users[uid] = {};
+    for (const [id, a] of Object.entries(platforms)) {
+      out.users[uid][id] = {
+        accountName: a.accountName, avatar: a.avatar, externalId: a.externalId,
+        loginName: a.loginName || '',
+        connectedAt: a.connectedAt, lastSync: a.lastSync, syncError: a.syncError,
+        achievements: a.achievements, games: a.games, tokenExpiresAt: a.tokenExpiresAt,
+        secrets: {
+          accessToken: encrypt(a.secrets.accessToken),
+          refreshToken: encrypt(a.secrets.refreshToken),
+          clientId: encrypt(a.secrets.clientId),
+          clientSecret: encrypt(a.secrets.clientSecret),
+          apiKey: encrypt(a.secrets.apiKey)
+        }
+      };
+    }
   }
   fs.mkdirSync(userDataDir, { recursive: true });
   fs.writeFileSync(file(), JSON.stringify(out, null, 2), { mode: 0o600 });
+}
+function setActiveUser(userId) {
+  if (userId) activeUserId = String(userId);
+  readAll();
+}
+function deleteUser(userId) {
+  const store = readStore();
+  delete store.users[String(userId)];
+  if (activeUserId === String(userId)) activeUserId = Object.keys(store.users)[0] || 'usuario-1';
+  readAll();
+  saveAll();
+}
+function getAccount(platformId) {
+  const a = readAll()[platformId];
+  if (!a) return null;
+  return {
+    connected: isConnected(a), externalId: a.externalId,
+    accountName: a.accountName, loginName: a.loginName || ''
+  };
 }
 function isConnected(a) { return !!(a && (a.secrets.accessToken || a.externalId) && a.connectedAt); }
 
@@ -119,7 +171,8 @@ function publicState() {
       needs: meta.needs, optional: meta.optional || [],
       credLabels: Object.fromEntries([...meta.needs, ...(meta.optional || [])].map(k => [k, CRED_LABEL[k]])),
       hasCredentials: meta.needs.every(k => !!a.secrets[k]),
-      hasOptional: Object.fromEntries((meta.optional || []).map(k => [k, !!a.secrets[k]])),
+      hasOptional: Object.fromEntries((meta.optional || []).map(k => [k, k === 'loginName' ? !!a.loginName : !!a.secrets[k]])),
+      credValues: { loginName: a.loginName || '' },
       connected: isConnected(a),
       accountName: a.accountName, avatar: a.avatar,
       gamesCount: a.games.length,
@@ -148,12 +201,12 @@ async function fetchJson(url, options = {}, timeout = 20000) {
 const form = obj => new URLSearchParams(obj).toString();
 
 // Ventana de sesión oficial: se cierra sola al llegar a la URL de regreso.
-function loginWindow(parent, url, title, onNavigate) {
+function loginWindow(parent, url, title, onNavigate, platformId = 'cuenta') {
   return new Promise((resolve, reject) => {
     const w = new BrowserWindow({
       parent, width: 980, height: 720, backgroundColor: '#0b0c10', autoHideMenuBar: true,
       title, fullscreen: !!(parent && parent.isFullScreen()),
-      webPreferences: { partition: 'persist:accounts', contextIsolation: true, nodeIntegration: false, sandbox: true }
+      webPreferences: { partition: `persist:accounts-${activeUserId}-${platformId}`.replace(/[^a-z0-9-]/gi, '-'), contextIsolation: true, nodeIntegration: false, sandbox: true }
     });
     if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
     w.setMenuBarVisibility(false);
@@ -204,7 +257,7 @@ async function connectSteam(parent, a) {
     return steamId;
   };
   onNav.isReturn = t => t.startsWith(returnTo);
-  a.externalId = await loginWindow(parent, 'https://steamcommunity.com/openid/login?' + params, 'Iniciar sesión en Steam', onNav);
+  a.externalId = await loginWindow(parent, 'https://steamcommunity.com/openid/login?' + params, 'Iniciar sesión en Steam', onNav, 'steam');
   a.secrets.accessToken = ''; // Steam no da token: queda solo tu SteamID.
 }
 async function syncSteam(a) {
@@ -299,7 +352,7 @@ async function connectEpic(parent, a) {
     if (!code) throw new Error('Epic no devolvió el código de sesión. Revisa tu Client ID e inténtalo de nuevo.');
     return code;
   };
-  const code = await loginWindow(parent, url, 'Iniciar sesión en Epic Games', onNav);
+  const code = await loginWindow(parent, url, 'Iniciar sesión en Epic Games', onNav, 'epic');
   await epicToken(a, { grant_type: 'authorization_code', code, token_type: 'eg1' });
 }
 async function syncEpic(a) {
@@ -359,7 +412,7 @@ async function connectGog(parent, a) {
     return code;
   };
   onNav.isReturn = t => t.startsWith('https://embed.gog.com/on_login_success');
-  const code = await loginWindow(parent, url, 'Iniciar sesión en GOG', onNav);
+  const code = await loginWindow(parent, url, 'Iniciar sesión en GOG', onNav, 'gog');
   await gogToken(a, { grant_type: 'authorization_code', code, redirect_uri: GOG_REDIRECT });
 }
 async function syncGog(a) {
@@ -429,7 +482,7 @@ async function connectXbox(parent, a) {
     return code;
   };
   onNav.isReturn = t => t.startsWith(XBOX_REDIRECT + '/') || t.startsWith(XBOX_REDIRECT + '?');
-  const code = await loginWindow(parent, url, 'Iniciar sesión en Xbox', onNav);
+  const code = await loginWindow(parent, url, 'Iniciar sesión en Xbox', onNav, 'xbox');
   await xboxToken(a, { grant_type: 'authorization_code', code });
 }
 async function xboxAuth(a) {
@@ -502,14 +555,19 @@ async function syncPlatform(id) {
   }
 }
 
-function register(ipcMain, { userData, getParent, onLibraryChanged }) {
+function register(ipcMain, { userData, getParent, onLibraryChanged, activeUser, migrationUser }) {
   userDataDir = userData;
+  if (migrationUser) migrationUserId = String(migrationUser);
+  if (activeUser) activeUserId = String(activeUser);
   ipcMain.handle('accounts:get', () => publicState());
   ipcMain.handle('accounts:save-credentials', (_e, id, creds) => {
     if (!PLATFORMS[id]) return { ok: false, error: 'Plataforma no válida.' };
     const a = readAll()[id];
     for (const key of [...PLATFORMS[id].needs, ...(PLATFORMS[id].optional || [])]) {
-      if (creds && typeof creds[key] === 'string') a.secrets[key] = creds[key].trim();
+      if (!creds || typeof creds[key] !== 'string') continue;
+      // El usuario de Steam no es secreto; el resto va cifrado.
+      if (key === 'loginName') a.loginName = creds[key].trim().slice(0, 64);
+      else a.secrets[key] = creds[key].trim();
     }
     saveAll();
     return { ok: true, state: publicState() };
@@ -544,7 +602,7 @@ function register(ipcMain, { userData, getParent, onLibraryChanged }) {
     // Se borra el acceso y su biblioteca; las credenciales de app se quedan
     // para reconectar sin volver a pegarlas. Lo local no se toca.
     a.secrets.accessToken = ''; a.secrets.refreshToken = '';
-    a.externalId = ''; a.accountName = ''; a.avatar = '';
+    a.externalId = ''; a.accountName = ''; a.avatar = ''; a.loginName = '';
     a.connectedAt = 0; a.lastSync = 0; a.syncError = '';
     a.achievements = null; a.games = []; a.tokenExpiresAt = 0;
     saveAll();
@@ -553,4 +611,4 @@ function register(ipcMain, { userData, getParent, onLibraryChanged }) {
   });
 }
 
-module.exports = { register, accountGames, publicState, PLATFORMS };
+module.exports = { register, accountGames, publicState, PLATFORMS, setActiveUser, deleteUser, getAccount };

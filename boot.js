@@ -41,7 +41,9 @@
   if (!reduced) requestAnimationFrame(drawAmbient);
 
   // ---------- Pantalla de inicio ----------
-  if (sessionStorage.getItem('bootSeen') === '1') return;
+  const forceWelcome = sessionStorage.getItem('showWelcome') === '1';
+  sessionStorage.removeItem('showWelcome');
+  if (sessionStorage.getItem('bootSeen') === '1' && !forceWelcome) return;
   sessionStorage.setItem('bootSeen', '1');
 
   const boot = document.createElement('div');
@@ -89,38 +91,156 @@
     removeEventListener('pointerdown', skip, true);
     showWelcome();
   }
-  // Bienvenida con usuario, como el inicio de consola del video:
-  // partículas, «Bienvenido de nuevo», tu avatar en círculo y entrar.
+  // Bienvenida con selector de usuario, como el inicio de consola:
+  // cada usuario entra con su perfil, trofeos, biblioteca y cuentas.
+  const AVATAR_CHOICES = [
+    ['azul', '#2b5bff', '#0a1e5c', '△'], ['verde', '#1db954', '#06351a', '○'],
+    ['naranja', '#f47521', '#5c2403', '×'], ['violeta', '#772ce8', '#2a0a5c', '□'],
+    ['rosa', '#e83e8c', '#5c0d33', '△'], ['turquesa', '#0e9f8a', '#04332c', '○'],
+    ['dorado', '#f2c230', '#5c4303', '×'], ['gris', '#8b8e94', '#26282e', '□']
+  ];
   function showWelcome() {
     boot.innerHTML = `
       <canvas id="boot-canvas" width="1326" height="764" aria-hidden="true"></canvas>
       <div class="welcome-center">
         <h1 class="welcome-title">Bienvenido de nuevo</h1>
-        <div class="welcome-users">
-          <button class="welcome-user" id="welcome-enter" aria-label="Entrar">
-            <span class="welcome-avatar"><img id="welcome-avatar-img" src="assets/avatar.png" alt=""></span>
-            <span class="welcome-name" id="welcome-name">Jugador</span>
-          </button>
-          <button class="welcome-user add" id="welcome-add" aria-label="Editar perfil">
-            <span class="welcome-avatar plus">+</span>
-            <span class="welcome-name">Perfil</span>
-          </button>
+        <div class="welcome-users" id="welcome-users"></div>
+        <div class="welcome-create" id="welcome-create" hidden>
+          <input id="welcome-new-name" maxlength="40" placeholder="Nombre del usuario" aria-label="Nombre del usuario">
+          <div class="welcome-avatar-choices" id="welcome-avatar-choices" aria-label="Elige tu avatar"></div>
+          <div class="welcome-create-actions">
+            <button class="pillbtn" id="welcome-create-cancel">Cancelar</button>
+            <button class="pillbtn" id="welcome-create-photo">Crear con foto propia</button>
+            <button class="pillbtn primary" id="welcome-create-ok">Crear y entrar</button>
+          </div>
+          <p class="welcome-create-error" id="welcome-create-error" role="alert"></p>
         </div>
-        <div class="boot-hint">Pulsa cualquier tecla o botón para entrar</div>
+        <div class="boot-hint" id="welcome-hint">Elige tu usuario con ← → y pulsa Enter o el botón del mando</div>
       </div>`;
     boot.classList.add('welcome');
-    window.api?.getProfile?.().then(profile => {
-      if (!profile) return;
-      if (profile.name) boot.querySelector('#welcome-name').textContent = profile.name;
-      if (profile.avatar) boot.querySelector('#welcome-avatar-img').src = profile.avatar;
-    }).catch(() => {});
     const wctx = boot.querySelector('#boot-canvas').getContext('2d');
     const stars = Array.from({ length: 130 }, () => ({
       x: Math.random() * 1326, y: Math.random() * 764,
       r: .6 + Math.random() * 1.9, s: .04 + Math.random() * .18,
       phase: Math.random() * Math.PI * 2
     }));
-    let entered = false, wraf = 0;
+    let entered = false, wraf = 0, users = [], activeId = '', selIdx = 0, creating = false;
+    let chosenPreset = 'azul', padCooldown = 0;
+    const usersBox = boot.querySelector('#welcome-users');
+
+    function paintUsers() {
+      usersBox.replaceChildren();
+      users.forEach((u, i) => {
+        const btn = document.createElement('button');
+        btn.className = 'welcome-user' + (i === selIdx ? ' focused' : '');
+        btn.setAttribute('aria-label', 'Entrar como ' + u.name);
+        const av = document.createElement('span');
+        av.className = 'welcome-avatar';
+        const img = document.createElement('img');
+        img.src = u.avatar || 'assets/avatar.png'; img.alt = '';
+        av.append(img);
+        const name = document.createElement('span');
+        name.className = 'welcome-name'; name.textContent = u.name;
+        btn.append(av, name);
+        btn.addEventListener('click', () => { selIdx = i; enterUser(u); });
+        usersBox.append(btn);
+      });
+      const add = document.createElement('button');
+      add.className = 'welcome-user add' + (selIdx === users.length ? ' focused' : '');
+      add.setAttribute('aria-label', 'Crear usuario');
+      add.innerHTML = '<span class="welcome-avatar plus">+</span><span class="welcome-name">Crear usuario</span>';
+      add.addEventListener('click', openCreate);
+      usersBox.append(add);
+    }
+    function paintPresets() {
+      const box = boot.querySelector('#welcome-avatar-choices');
+      box.replaceChildren();
+      AVATAR_CHOICES.forEach(([id, a, b, shape]) => {
+        const btn = document.createElement('button');
+        btn.className = 'avatar-choice' + (chosenPreset === id ? ' sel' : '');
+        btn.style.background = `linear-gradient(145deg, ${a}, ${b})`;
+        btn.textContent = shape;
+        btn.setAttribute('aria-label', 'Avatar ' + id);
+        btn.addEventListener('click', () => { chosenPreset = id; paintPresets(); });
+        box.append(btn);
+      });
+    }
+    function openCreate() {
+      creating = true;
+      usersBox.hidden = true;
+      boot.querySelector('#welcome-create').hidden = false;
+      boot.querySelector('#welcome-hint').textContent = 'Nombre y avatar de tu usuario; la foto propia se elige de tu PC';
+      paintPresets();
+      boot.querySelector('#welcome-new-name').focus();
+    }
+    function closeCreate() {
+      creating = false;
+      usersBox.hidden = false;
+      boot.querySelector('#welcome-create').hidden = true;
+      boot.querySelector('#welcome-hint').textContent = 'Elige tu usuario con ← → y pulsa Enter o el botón del mando';
+      paintUsers();
+    }
+    async function createUser(withPhoto) {
+      const name = boot.querySelector('#welcome-new-name').value.trim();
+      const err = boot.querySelector('#welcome-create-error');
+      if (!name) { err.textContent = 'Escribe un nombre.'; return; }
+      const r = await window.api.createUser({ name, avatarPreset: chosenPreset });
+      if (!r.ok) { err.textContent = r.error || 'No se pudo crear el usuario.'; return; }
+      if (withPhoto) await window.api.pickAvatar().catch(() => {});
+      // Recargar para entrar con su biblioteca, trofeos y cuentas.
+      sessionStorage.setItem('bootSeen', '1');
+      location.reload();
+    }
+    boot.querySelector('#welcome-create-cancel').addEventListener('click', closeCreate);
+    boot.querySelector('#welcome-create-ok').addEventListener('click', () => createUser(false));
+    boot.querySelector('#welcome-create-photo').addEventListener('click', () => createUser(true));
+    boot.querySelector('#welcome-new-name').addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') createUser(false);
+      if (e.key === 'Escape') closeCreate();
+    });
+
+    async function enterUser(u) {
+      if (entered || !u) return;
+      if (u.id !== activeId) {
+        const r = await window.api.switchUser(u.id);
+        if (!r.ok) return;
+        // Recargar con la biblioteca/trofeos/cuentas de ese usuario.
+        sessionStorage.setItem('bootSeen', '1');
+        location.reload();
+        return;
+      }
+      enter();
+    }
+    function enter() {
+      if (entered) return;
+      entered = true;
+      cancelAnimationFrame(wraf);
+      removeEventListener('keydown', onKey, true);
+      boot.classList.add('boot-out');
+      document.body.classList.remove('booting');
+      document.body.classList.add('section-enter');
+      setTimeout(() => boot.remove(), 750);
+    }
+    function onKey(event) {
+      if (creating) return;
+      event.preventDefault(); event.stopPropagation();
+      const total = users.length + 1;
+      if (event.key === 'ArrowRight') { selIdx = Math.min(total - 1, selIdx + 1); paintUsers(); }
+      else if (event.key === 'ArrowLeft') { selIdx = Math.max(0, selIdx - 1); paintUsers(); }
+      else if (event.key === 'Enter' || event.key === ' ') {
+        if (selIdx >= users.length) openCreate();
+        else enterUser(users[selIdx]);
+      }
+    }
+    addEventListener('keydown', onKey, true);
+    window.api?.getUsers?.().then(data => {
+      users = data?.users || [];
+      activeId = data?.activeUserId || users[0]?.id || '';
+      selIdx = Math.max(0, users.findIndex(u => u.id === activeId));
+      paintUsers();
+    }).catch(() => paintUsers());
+
     function drawStars(now) {
       if (entered) return;
       wraf = requestAnimationFrame(drawStars);
@@ -140,24 +260,19 @@
         wctx.fillStyle = `rgba(205,225,255,${alpha.toFixed(3)})`;
         wctx.fill();
       }
+      // Mando: ← → elige usuario, botón principal entra.
       const pad = navigator.getGamepads?.().find(Boolean);
-      if (pad && pad.buttons.some(b => b.pressed)) enter(false);
+      if (pad && !creating && now > padCooldown) {
+        const total = users.length + 1;
+        if (pad.buttons[15]?.pressed) { selIdx = Math.min(total - 1, selIdx + 1); paintUsers(); padCooldown = now + 220; }
+        else if (pad.buttons[14]?.pressed) { selIdx = Math.max(0, selIdx - 1); paintUsers(); padCooldown = now + 220; }
+        else if (pad.buttons[0]?.pressed) {
+          padCooldown = now + 400;
+          if (selIdx >= users.length) openCreate();
+          else enterUser(users[selIdx]);
+        }
+      }
     }
-    function enter(openProfile) {
-      if (entered) return;
-      entered = true;
-      cancelAnimationFrame(wraf);
-      removeEventListener('keydown', onKey, true);
-      boot.classList.add('boot-out');
-      document.body.classList.remove('booting');
-      document.body.classList.add('section-enter');
-      setTimeout(() => boot.remove(), 750);
-      if (openProfile) dispatchEvent(new CustomEvent('launcher:open-profile'));
-    }
-    function onKey(event) { event.preventDefault(); event.stopPropagation(); enter(false); }
-    addEventListener('keydown', onKey, true);
-    boot.querySelector('#welcome-enter').addEventListener('click', () => enter(false));
-    boot.querySelector('#welcome-add').addEventListener('click', () => enter(true));
     wraf = requestAnimationFrame(drawStars);
   }
   // La tecla que salta el inicio no debe llegar al menú (no lanzar nada)
@@ -195,6 +310,6 @@
     if (t > 3.6) return finish();
     raf = requestAnimationFrame(frame);
   }
-  if (reduced) { boot.remove(); document.body.classList.remove('booting'); }
+  if (reduced || forceWelcome) finish();
   else raf = requestAnimationFrame(frame);
 })();

@@ -180,6 +180,12 @@
         <h2 class="profile-h2">Elige tu avatar</h2>
         <div id="avatar-picker" aria-label="Avatares para elegir"></div>
         <p class="profile-note">O toca tu foto para subir una imagen tuya.</p>
+        <h2 class="profile-h2">Usuarios</h2>
+        <p class="profile-note">Cada usuario tiene su perfil, trofeos, biblioteca y cuentas de plataforma separadas.</p>
+        <div class="profile-user-actions">
+          <button id="profile-switch-user" class="pillbtn">Cambiar usuario</button>
+          <button id="profile-create-user" class="pillbtn">Crear usuario</button>
+        </div>
       </div>
       <div class="profile-pane" data-ppane="juegos" hidden>
         <h2 class="profile-h2">Jugados recientemente</h2>
@@ -213,6 +219,22 @@
       <div class="modal-actions">
         <button id="gf-cancel" class="pillbtn">Cancelar</button>
         <button id="gf-save" class="pillbtn primary">Guardar juego</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="userform" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="userform-title">
+      <h2 id="userform-title">Crear usuario</h2>
+      <p class="profile-note">Tu usuario del launcher: nombre y avatar propios, con su biblioteca, trofeos y cuentas de plataforma separadas.</p>
+      <label>Nombre<input id="uf-name" maxlength="40" placeholder="Nombre del usuario"></label>
+      <label>Avatar</label>
+      <div id="uf-avatar-choices" aria-label="Elige tu avatar"></div>
+      <p id="uf-error" class="gf-error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="uf-cancel" class="pillbtn">Cancelar</button>
+        <button id="uf-photo" class="pillbtn">Crear con foto propia</button>
+        <button id="uf-save" class="pillbtn primary">Crear y entrar</button>
       </div>
     </div>
   </div>

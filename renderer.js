@@ -505,12 +505,14 @@
         ? `Abriendo la tienda de Xbox para ${g.title}…`
         : `Abriendo ${STORE_NAME[g.store] || 'la tienda'} para descargar ${g.title}…`);
       const d = await window.api.downloadGame(g.id);
-      if (!d.ok) toast(d.error);
+      if (!d.ok) toast(d.error, 6000);
+      else if (d.notice) toast(d.notice, 6000);
       return;
     }
-    toast(`Iniciando ${g.title}…`);
+    toast(`Iniciando ${g.title} con la cuenta de ${profile.name}…`);
     const r = await window.api.launch(g.id);
-    if (!r.ok) toast(r.error);
+    if (!r.ok) toast(r.error, 7000);
+    else if (r.notice) toast(r.notice, 6000);
   }
   function activate() {
     if (zone === 'header') {
@@ -1283,9 +1285,9 @@
   $('#back').addEventListener('click', closeLibrary);
 
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, ms = 2600) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   }
 
 
@@ -1492,6 +1494,7 @@
     $('#profile').hidden = true;
     $('#gameform').hidden = true;
     $('#credentials').hidden = true;
+    $('#userform').hidden = true;
     $('#confirm').hidden = true;
     $('#search').hidden = true;
     $('#settings').hidden = true;
@@ -1529,6 +1532,49 @@
     renderProfile();
     toast('Avatar actualizado.');
   });
+
+  function showUserSelector() {
+    sessionStorage.setItem('showWelcome', '1');
+    sessionStorage.removeItem('bootSeen');
+    location.reload();
+  }
+  $('#profile-switch-user').addEventListener('click', showUserSelector);
+  $('#profile-create-user').addEventListener('click', () => openUserForm());
+  // Crear usuario: nombre + avatar de formas/colores o foto propia.
+  let ufPreset = 'azul';
+  function paintUserFormPresets() {
+    const box = $('#uf-avatar-choices');
+    box.replaceChildren();
+    AVATAR_CHOICES.forEach(([id, a, b, shape]) => {
+      const btn = el('button', 'avatar-choice' + (ufPreset === id ? ' sel' : ''), shape);
+      btn.style.background = `linear-gradient(145deg, ${a}, ${b})`;
+      btn.setAttribute('aria-label', 'Avatar ' + id);
+      btn.addEventListener('click', () => { ufPreset = id; paintUserFormPresets(); });
+      box.append(btn);
+    });
+  }
+  function openUserForm() {
+    $('#uf-name').value = '';
+    $('#uf-error').textContent = '';
+    paintUserFormPresets();
+    $('#userform').hidden = false;
+    setOverlay('userform', [$('#uf-name'), ...document.querySelectorAll('#uf-avatar-choices .avatar-choice'),
+      $('#uf-cancel'), $('#uf-photo'), $('#uf-save')]);
+    $('#uf-name').focus();
+  }
+  async function createUserFromForm(withPhoto) {
+    const name = $('#uf-name').value.trim();
+    if (!name) { $('#uf-error').textContent = 'Escribe un nombre.'; return; }
+    const r = await window.api.createUser({ name, avatarPreset: ufPreset });
+    if (!r.ok) { $('#uf-error').textContent = r.error || 'No se pudo crear el usuario.'; return; }
+    if (withPhoto) await window.api.pickAvatar().catch(() => {});
+    sessionStorage.setItem('bootSeen', '1');
+    location.reload();
+  }
+  $('#uf-cancel').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  $('#uf-save').addEventListener('click', () => createUserFromForm(false));
+  $('#uf-photo').addEventListener('click', () => createUserFromForm(true));
+  $('#uf-name').addEventListener('keydown', e => { if (e.key === 'Enter') createUserFromForm(false); });
 
   function openGameForm(game) {
     editingGameId = game?.id || null;
@@ -1652,7 +1698,7 @@
   // ---------- Ajustes del sistema operativo (shell, como PS5) ----------
   const SETTINGS_CATS = [
     { id: 'accessibility', name: 'Accesibilidad', glyph: '◐', note: 'Movimiento, sonidos y comodidad al usar el launcher.' },
-    { id: 'accounts', name: 'Usuarios y cuentas', glyph: '☺', note: 'Conecta Steam, Epic Games, GOG y Xbox. La sesión es en su página oficial; el launcher nunca guarda tu contraseña, solo el acceso en esta PC.' },
+    { id: 'accounts', name: 'Usuarios y cuentas', glyph: '☺', note: 'Usuarios del launcher y sus cuentas de Steam, Epic Games, GOG y Xbox. Cada usuario conecta las suyas; al jugar, la sesión cambia a su cuenta. Nunca se guarda tu contraseña.' },
     { id: 'network', name: 'Red', glyph: '◉', note: 'Estado de conexión y ajustes de red del sistema.' },
     { id: 'screen', name: 'Pantalla y video', glyph: '▣', note: 'Pantalla completa del launcher y ajustes de pantalla del sistema.' },
     { id: 'sound', name: 'Sonido', glyph: '♫', note: 'Volumen del sistema y sonidos del launcher.' },
@@ -1689,6 +1735,7 @@
   let accountsBusy = '';
   async function refreshAccounts() {
     try { accountsState = await window.api.getAccounts(); } catch { accountsState = null; }
+    await refreshUsers();
   }
   function reloadToAccounts(msg) {
     // Como al reescanear: se recarga para reconstruir fila y biblioteca,
@@ -1760,11 +1807,14 @@
     for (const key of [...a.needs, ...a.optional]) {
       const label = el('label', '', a.credLabels[key]);
       const input = document.createElement('input');
-      input.type = key === 'clientId' ? 'text' : 'password';
+      input.type = (key === 'clientId' || key === 'loginName') ? 'text' : 'password';
       input.autocomplete = 'off';
       input.dataset.key = key;
       const saved = a.needs.includes(key) ? a.hasCredentials : a.hasOptional?.[key];
-      input.placeholder = saved ? 'Ya guardado: pega otro para cambiarlo' : 'Pega aquí tu ' + a.credLabels[key];
+      if (key === 'loginName' && a.credValues?.loginName) input.value = a.credValues.loginName;
+      input.placeholder = key === 'loginName'
+        ? 'Tu nombre de usuario de Steam, sin la contraseña'
+        : saved ? 'Ya guardado: pega otro para cambiarlo' : 'Pega aquí tu ' + a.credLabels[key];
       label.append(input);
       box.append(label);
       inputs.push(input);
@@ -1801,9 +1851,53 @@
     toast('Credenciales guardadas en esta PC.');
     if (a && !a.connected && a.hasCredentials) connectAccount(a);
   });
+  let usersState = null;
+  async function refreshUsers() {
+    try { usersState = await window.api.getUsers(); } catch { usersState = null; }
+  }
+  function confirmDeleteUser(u) {
+    $('#confirm-title').textContent = `¿Borrar el usuario «${u.name}»?`;
+    $('#confirm-text').textContent = 'Se borra su perfil, trofeos, juegos agregados y cuentas de plataforma del launcher. Los juegos instalados en la PC no se desinstalan.';
+    $('#confirm-ok').textContent = 'Borrar usuario';
+    confirmReturn = () => { overlay = 'settings'; paintSettings(); };
+    confirmAction = async () => {
+      confirmReturn = null;
+      const r = await window.api.deleteUser(u.id);
+      if (!r.ok) { toast(r.error || 'No se pudo borrar.'); overlay = 'settings'; paintSettings(); return; }
+      reloadToAccounts(`Usuario «${u.name}» borrado.`);
+    };
+    $('#confirm').hidden = false;
+    setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
+  }
   function accountRows(row) {
-    if (!accountsState) return [row('Cuentas', 'Cargando tus cuentas…', '…', async () => { await refreshAccounts(); paintSettings(); })];
+    if (!accountsState) return [row('Cuentas', 'Cargando tus cuentas…', '…', async () => { await refreshAccounts(); await refreshUsers(); paintSettings(); })];
     const rows = [];
+    // Usuarios del launcher: cada quien con sus cuentas separadas.
+    const deleteRows = [];
+    if (usersState?.users?.length) {
+      for (const u of usersState.users) {
+        rows.push(row((u.active ? '● ' : '') + u.name,
+          u.active ? 'Usuario activo. Las cuentas de abajo son suyas.'
+            : 'Entrar con su perfil, trofeos, biblioteca y cuentas.',
+          u.active ? 'Activo' : 'Cambiar',
+          u.active ? () => toast(`Ya estás jugando como ${u.name}.`) : async () => {
+            const r = await window.api.switchUser(u.id);
+            if (!r.ok) return toast(r.error || 'No se pudo cambiar de usuario.');
+            reloadToAccounts(`Ahora juegas como ${u.name}.`);
+          }));
+        if (usersState.users.length > 1)
+          deleteRows.push(row('Borrar usuario «' + u.name + '»',
+            'Borra su perfil, trofeos y cuentas del launcher.', '›',
+            () => confirmDeleteUser(u), true));
+      }
+    }
+    rows.push(row('Crear usuario', 'Nombre y avatar propios, con cuentas separadas.', '+',
+      () => { closeOverlay(); openUserForm(); }));
+    rows.push(row('Cambiar usuario', 'Selector de usuario estilo consola.', '›',
+      () => showUserSelector()));
+    rows.push(row('Cuentas de ' + profile.name,
+      'Steam, Epic Games, GOG y Xbox de este usuario. Al jugar, la sesión de la plataforma cambia a su cuenta.',
+      '⌂', null));
     for (const a of Object.values(accountsState)) {
       const busy = accountsBusy === a.id;
       rows.push(row(a.name, accountStatusText(a),
@@ -1822,6 +1916,7 @@
           () => confirmDisconnect(a), true));
     }
     rows.push(row('Tu biblioteca local', 'Portadas, trofeos locales y juegos agregados a mano siguen igual, conectes o no tus cuentas.', '⌂', null));
+    rows.push(...deleteRows);
     return rows;
   }
   function settingsRows() {

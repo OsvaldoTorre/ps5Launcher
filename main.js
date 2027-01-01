@@ -7,6 +7,7 @@ const { pathToFileURL } = require('url');
 
 const { scanInstalled } = require('./scanner');
 const accounts = require('./accounts');
+const sessions = require('./sessions');
 
 // games.json = juegos manuales o ajustes sobre los detectados (portada, hero, tagline, "hidden"...).
 const MANUAL = path.join(__dirname, 'games.json');
@@ -15,11 +16,12 @@ const SYSTEM = path.join(__dirname, 'system.json');
 const playedFile = () => path.join(app.getPath('userData'), 'played.json');
 const profileFile = () => path.join(app.getPath('userData'), 'profile.json');
 const manualFile = () => path.join(app.getPath('userData'), 'manual-games.json');
+const usersFile = () => path.join(app.getPath('userData'), 'users.json');
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2)); };
 // played.json antes guardaba solo la fecha; ahora también cuenta inicios reales desde el launcher.
 function readPlayed() {
-  const raw = readJson(playedFile(), {});
+  const raw = activeUser()?.played || {};
   const out = {};
   for (const [id, v] of Object.entries(raw || {})) {
     if (typeof v === 'number') out[id] = { last: v, launches: v ? 1 : 0 };
@@ -45,19 +47,94 @@ function avatarPresetUri(id) {
     + `<text x='128' y='168' font-size='130' text-anchor='middle' fill='rgba(255,255,255,.92)' font-family='sans-serif'>${shape}</text></svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
-function readProfile() {
-  const p = readJson(profileFile(), {});
+// ---------- Usuarios locales del launcher (estilo PS5) ----------
+// Cada usuario tiene su nombre, avatar, perfil, trofeos (inicios),
+// juegos agregados y cuentas de plataforma separadas. Los juegos
+// instalados en la PC son de la máquina; la colección de cada cuenta
+// y lo agregado a mano es de cada usuario.
+// Migración: el perfil/inicios/manuales anteriores pasan al primer
+// usuario y los archivos viejos quedan intactos como respaldo.
+let usersCache = null;
+function newUserId() {
+  return 'usuario-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function hydrateUser(u) {
   return {
-    name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Jugador',
-    avatar: typeof p.avatar === 'string' && fs.existsSync(p.avatar)
-      ? pathToFileURL(p.avatar).href : avatarPresetUri(p.avatarPreset),
-    avatarPreset: AVATAR_PRESETS[p.avatarPreset] ? p.avatarPreset : '',
-    customized: !!p.customized
+    id: String(u.id), name: String(u.name || 'Jugador').slice(0, 40),
+    avatar: typeof u.avatar === 'string' ? u.avatar : '',
+    avatarPreset: AVATAR_PRESETS[u.avatarPreset] ? u.avatarPreset : '',
+    customized: !!u.customized, createdAt: u.createdAt || 0,
+    played: u.played && typeof u.played === 'object' ? u.played : {},
+    manualGames: Array.isArray(u.manualGames) ? u.manualGames : []
   };
 }
+function readUsers() {
+  if (usersCache) return usersCache;
+  const raw = readJson(usersFile(), null);
+  if (raw && Array.isArray(raw.users) && raw.users.length) {
+    usersCache = {
+      activeUserId: raw.activeUserId,
+      users: raw.users.map(hydrateUser),
+      platformSessions: raw.platformSessions || { last: {}, pending: {} }
+    };
+  } else {
+    const prevProfile = readJson(profileFile(), {});
+    const first = hydrateUser({
+      id: 'usuario-1',
+      name: prevProfile.name || 'Jugador',
+      avatar: prevProfile.avatar || '',
+      avatarPreset: prevProfile.avatarPreset || '',
+      customized: !!prevProfile.customized,
+      createdAt: Date.now(),
+      played: readJson(playedFile(), {}),
+      manualGames: readJson(manualFile(), [])
+    });
+    usersCache = { activeUserId: first.id, users: [first], platformSessions: { last: {}, pending: {} } };
+    saveUsers();
+  }
+  if (!usersCache.users.some(u => u.id === usersCache.activeUserId))
+    usersCache.activeUserId = usersCache.users[0].id;
+  return usersCache;
+}
+function saveUsers() {
+  writeJson(usersFile(), usersCache);
+}
+function activeUser() {
+  const store = readUsers();
+  return store.users.find(u => u.id === store.activeUserId) || store.users[0];
+}
+function publicUser(u) {
+  return {
+    id: u.id, name: u.name,
+    avatar: u.avatar && fs.existsSync(u.avatar) ? pathToFileURL(u.avatar).href : avatarPresetUri(u.avatarPreset),
+    avatarPreset: u.avatarPreset, customized: u.customized,
+    active: u.id === readUsers().activeUserId
+  };
+}
+function publicUsers() {
+  const store = readUsers();
+  return { users: store.users.map(publicUser), activeUserId: store.activeUserId };
+}
+function setActiveUser(userId) {
+  const store = readUsers();
+  if (!store.users.some(u => u.id === userId)) return null;
+  store.activeUserId = userId;
+  saveUsers();
+  accounts.setActiveUser(userId);
+  cache = null;
+  return activeUser();
+}
+function readProfile() {
+  const u = activeUser();
+  return { ...publicUser(u), userId: u.id };
+}
 function readManualGames() {
-  const list = readJson(manualFile(), []);
+  const list = activeUser()?.manualGames || [];
   return Array.isArray(list) ? list.filter(g => g && g.id && g.title && g.exe) : [];
+}
+function saveManualGames(list) {
+  activeUser().manualGames = list;
+  saveUsers();
 }
 const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
@@ -118,7 +195,8 @@ async function loadGames(force) {
 function markPlayed(id) {
   const p = readPlayed();
   p[id] = { last: Date.now(), launches: (p[id]?.launches || 0) + 1 };
-  try { writeJson(playedFile(), p); } catch {}
+  activeUser().played = p;
+  try { saveUsers(); } catch {}
   if (cache) cache.forEach(g => { if (g.id === id) { g.lastPlayed = p[id].last; g.launches = p[id].launches; } });
 }
 
@@ -126,7 +204,9 @@ function markPlayed(id) {
 accounts.register(ipcMain, {
   userData: app.getPath('userData'),
   getParent: e => BrowserWindow.fromWebContents(e.sender),
-  onLibraryChanged: () => { cache = null; }
+  onLibraryChanged: () => { cache = null; },
+  activeUser: readUsers().activeUserId,
+  migrationUser: readUsers().users[0].id
 });
 
 function createWindow() {
@@ -171,12 +251,12 @@ ipcMain.handle('games:rescan', () => loadGames(true));
 // ---------- Perfil y juegos agregados desde la interfaz ----------
 ipcMain.handle('profile:get', () => ({ ...readProfile(), played: readPlayed() }));
 ipcMain.handle('profile:save', (_e, data) => {
-  const prev = readJson(profileFile(), {});
-  const name = String(data?.name || prev.name || '').trim().slice(0, 40);
+  const u = activeUser();
+  const name = String(data?.name || u.name || '').trim().slice(0, 40);
   if (!name) return { ok: false, error: 'Escribe un nombre.' };
-  const next = { ...prev, name, customized: true };
-  if (AVATAR_PRESETS[data?.avatarPreset]) { next.avatarPreset = data.avatarPreset; delete next.avatar; }
-  writeJson(profileFile(), next);
+  u.name = name; u.customized = true;
+  if (AVATAR_PRESETS[data?.avatarPreset]) { u.avatarPreset = data.avatarPreset; u.avatar = ''; }
+  saveUsers();
   return { ok: true, profile: readProfile() };
 });
 async function pickFile(event, { title, filters }) {
@@ -188,13 +268,51 @@ const IMAGE_FILTERS = [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', '
 ipcMain.handle('profile:avatar', async e => {
   const src = await pickFile(e, { title: 'Elegir avatar', filters: IMAGE_FILTERS });
   if (!src) return { ok: false, canceled: true };
-  const dest = path.join(app.getPath('userData'), 'avatar' + path.extname(src).toLowerCase());
+  const u = activeUser();
+  const dest = path.join(app.getPath('userData'), `avatar-${u.id}` + path.extname(src).toLowerCase());
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
-  const prev = readJson(profileFile(), {});
-  const next = { ...prev, avatar: dest, customized: true }; delete next.avatarPreset;
-  writeJson(profileFile(), next);
+  u.avatar = dest; u.avatarPreset = ''; u.customized = true;
+  saveUsers();
   return { ok: true, profile: readProfile() };
+});
+
+// ---------- Usuarios: crear, elegir, cambiar, borrar ----------
+ipcMain.handle('users:get', () => publicUsers());
+ipcMain.handle('users:create', (_e, data) => {
+  const name = String(data?.name || '').trim().slice(0, 40);
+  if (!name) return { ok: false, error: 'Escribe un nombre para el usuario.' };
+  const store = readUsers();
+  if (store.users.length >= 8) return { ok: false, error: 'Máximo 8 usuarios en esta PC.' };
+  const user = hydrateUser({
+    id: newUserId(), name, createdAt: Date.now(), customized: true,
+    avatarPreset: AVATAR_PRESETS[data?.avatarPreset] ? data.avatarPreset
+      : Object.keys(AVATAR_PRESETS)[store.users.length % Object.keys(AVATAR_PRESETS).length]
+  });
+  store.users.push(user);
+  saveUsers();
+  setActiveUser(user.id);
+  return { ok: true, user: publicUser(user), ...publicUsers() };
+});
+ipcMain.handle('users:switch', (_e, userId) => {
+  const user = setActiveUser(String(userId || ''));
+  if (!user) return { ok: false, error: 'Ese usuario no existe.' };
+  return { ok: true, user: publicUser(user), ...publicUsers() };
+});
+ipcMain.handle('users:delete', (_e, userId) => {
+  const store = readUsers();
+  const id = String(userId || '');
+  if (store.users.length <= 1) return { ok: false, error: 'Debe quedar al menos un usuario.' };
+  const user = store.users.find(u => u.id === id);
+  if (!user) return { ok: false, error: 'Ese usuario no existe.' };
+  store.users = store.users.filter(u => u.id !== id);
+  // Sus cuentas de plataforma y su avatar se borran con el usuario.
+  accounts.deleteUser(id);
+  if (user.avatar) { try { fs.unlinkSync(user.avatar); } catch {} }
+  if (store.activeUserId === id) store.activeUserId = store.users[0].id;
+  saveUsers();
+  setActiveUser(store.activeUserId);
+  return { ok: true, ...publicUsers() };
 });
 ipcMain.handle('game:pick-exe', e => pickFile(e, {
   title: 'Elegir el ejecutable del juego',
@@ -219,7 +337,7 @@ ipcMain.handle('game:add', (_e, data) => {
   const list = readManualGames();
   const id = 'manual-' + (norm(cleanData.title) || 'juego') + '-' + Date.now().toString(36);
   list.push({ id, ...cleanData });
-  writeJson(manualFile(), list);
+  saveManualGames(list);
   cache = null;
   return { ok: true, id };
 });
@@ -230,7 +348,7 @@ ipcMain.handle('game:update', (_e, data) => {
   const cleanData = cleanManualInput(data);
   if (cleanData.error) return { ok: false, error: cleanData.error };
   list[i] = { id: list[i].id, ...cleanData };
-  writeJson(manualFile(), list);
+  saveManualGames(list);
   cache = null;
   return { ok: true, id: list[i].id };
 });
@@ -238,7 +356,7 @@ ipcMain.handle('game:remove', (_e, id) => {
   const list = readManualGames();
   const next = list.filter(g => g.id !== id);
   if (next.length === list.length) return { ok: false, error: 'Ese juego no se agregó desde la interfaz.' };
-  writeJson(manualFile(), next);
+  saveManualGames(next);
   cache = null;
   return { ok: true };
 });
@@ -419,22 +537,45 @@ ipcMain.handle('explore:open', async (_e, item) => {
   return { ok: true };
 });
 
+// Antes de jugar/descargar un juego de plataforma, la sesión de esa
+// plataforma pasa a ser la del usuario activo del launcher.
+async function prepareSession(g) {
+  const user = activeUser();
+  return sessions.preparePlatformSession({
+    platform: g.store,
+    account: accounts.getAccount(g.store),
+    userId: user.id, userName: user.name,
+    getState: () => readUsers().platformSessions,
+    saveState: state => { readUsers().platformSessions = state; saveUsers(); }
+  });
+}
+
 // Se lanza por id: el renderer nunca manda rutas a ejecutar.
-ipcMain.handle('game:launch', async (_e, id) => {
+ipcMain.handle('game:launch', async (e, id) => {
   const g = (await loadGames()).find(x => x.id === id);
   if (!g) return { ok: false, error: 'Juego no encontrado.' };
   if (g.demo) return { ok: false, error: 'Es un juego de ejemplo. Instala uno desde Steam, Epic o GOG.' };
   if (g.installed === false) return { ok: false, error: 'Este juego no está instalado. Descárgalo desde su tienda.' };
+  const session = await prepareSession(g);
+  if (!session.ok) return { ok: false, needsLogin: !!session.needsLogin, error: session.error };
   if (g.uri) {
     if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(g.uri)) return { ok: false, error: 'Enlace no permitido.' };
-    await shell.openExternal(g.uri); markPlayed(id); return { ok: true };
+    await shell.openExternal(g.uri); markPlayed(id);
+    return { ok: true, notice: session.notice || '' };
   }
   if (!g.exe) return { ok: false, error: 'Agrega "exe" o "uri" a este juego en games.json.' };
   if (!fs.existsSync(g.exe)) return { ok: false, error: 'No se encontró: ' + g.exe };
+  const win = BrowserWindow.fromWebContents(e.sender);
   return new Promise(resolve => {
     const child = spawn(g.exe, g.args || [], { detached: true, stdio: 'ignore', cwd: g.cwd || path.dirname(g.exe) });
     child.once('error', err => resolve({ ok: false, error: err.message }));
-    child.once('spawn', () => { child.unref(); markPlayed(id); resolve({ ok: true }); });
+    child.once('spawn', () => {
+      markPlayed(id);
+      resolve({ ok: true, notice: session.notice || '' });
+      // Al salir del juego se regresa al launcher con el mismo usuario.
+      child.once('exit', () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
+      child.unref();
+    });
   });
 });
 
@@ -445,12 +586,14 @@ ipcMain.handle('game:download', async (_e, id) => {
   if (!g) return { ok: false, error: 'Juego no encontrado.' };
   if (g.demo) return { ok: false, error: 'Es un juego de ejemplo.' };
   if (g.installed !== false) return { ok: false, error: 'Este juego ya está instalado.' };
+  const session = await prepareSession(g);
+  if (!session.ok) return { ok: false, needsLogin: !!session.needsLogin, error: session.error };
   const uri = g.installUri || '';
   if (!/^(steam|com\.epicgames\.launcher|goggalaxy|ms-windows-store):/i.test(uri))
     return { ok: false, error: 'Esta plataforma no permite abrir la descarga desde el launcher. Instálalo desde su tienda.' };
   try {
     await shell.openExternal(uri);
-    return { ok: true, store: g.store };
+    return { ok: true, store: g.store, notice: session.notice || '' };
   } catch {
     return { ok: false, error: 'No se pudo abrir la tienda oficial. Revisa que esté instalada en esta PC.' };
   }
