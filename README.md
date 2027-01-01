@@ -76,7 +76,8 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 - **Biblioteca** permite filtrar entre instalados, colección y tiendas; cambiar el orden y volver a escanear.
 - **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG.
 - **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games. Los precios pueden mostrarse en USD según los datos de las tiendas.
-- **Media**, Capturas y Mandos aparecen como espacios de interfaz; su funcionalidad todavía no está implementada.
+- **Media** estilo PS5: fila de apps (YouTube, Netflix, Disney+, Prime Video, Spotify, Twitch, Crunchyroll) que se abren dentro del launcher, carpetas locales de Videos/Música/Capturas/Descargas con conteo real y tarjeta de tu media abajo a la derecha.
+- **Ajustes del sistema** como página completa estilo PS5: Pantalla, Sonido, Red, Mandos, Energía y Launcher. Como shell, permite abrir los ajustes del sistema operativo (Windows/Linux), cambiar volumen en Linux, ver red/mandos conectados y suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
 
 Si no se encuentra ningún juego instalado ni agregado manualmente, se muestran juegos de ejemplo desde `games.demo.json`. Estos ejemplos son solo visuales y no se pueden iniciar.
 

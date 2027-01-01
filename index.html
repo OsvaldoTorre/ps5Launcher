@@ -58,10 +58,11 @@
       <div id="gl-meta"></div>
     </div>
     <div class="actions">
-      <button class="btn play" id="play">Play</button>
+      <button class="btn play" id="play">Jugar</button>
       <button class="btn more" id="more" aria-label="Más opciones"><svg width="24" height="6" viewBox="0 0 24 6" fill="#fff"><circle cx="3" cy="3" r="2.4"/><circle cx="12" cy="3" r="2.4"/><circle cx="21" cy="3" r="2.4"/></svg></button>
     </div>
     <section id="activities" aria-label="Actividades"></section>
+    <aside id="progress-card" aria-label="Progreso y trofeos"></aside>
   </main>
 
   <section id="library">
@@ -122,7 +123,20 @@
     <div id="store-viewport"><div id="store-grid"></div></div>
   </section>
 
-  <div id="media">Tu música y videos van aquí</div>
+  <section id="media" aria-label="Media">
+    <div id="media-rail"><div id="media-row"></div></div>
+    <div id="media-hero">
+      <div id="media-kicker">Media</div>
+      <h2 id="media-title"></h2>
+      <p id="media-desc"></p>
+      <div class="actions">
+        <button class="btn play" id="media-open">Abrir</button>
+        <button class="btn more" id="media-folder" aria-label="Abrir carpeta de medios"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+      </div>
+      <div id="media-cards" aria-label="Accesos de media"></div>
+      <aside id="media-progress" aria-label="Tu media local"></aside>
+    </div>
+  </section>
 
   <section id="profile" aria-label="Perfil y trofeos" hidden>
     <div class="profile-scroll">
@@ -195,18 +209,21 @@
     </div>
   </div>
 
-  <div id="settings" class="modal" hidden>
-    <div class="modal-card small" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <section id="settings" aria-label="Ajustes del sistema" hidden>
+    <div class="settings-head">
+      <button class="ico back" id="settings-close" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
       <h2 id="settings-title">Ajustes</h2>
-      <div class="settings-list">
-        <button id="set-fullscreen" class="settings-row"><span>Pantalla completa</span><span id="set-fullscreen-state">—</span></button>
-        <button id="set-rescan" class="settings-row"><span>Buscar juegos de nuevo</span><span>›</span></button>
-        <button id="set-add" class="settings-row"><span>Agregar juego de PC</span><span>›</span></button>
-        <button id="set-profile" class="settings-row"><span>Perfil y trofeos</span><span>›</span></button>
-      </div>
-      <div class="modal-actions"><button id="settings-close" class="pillbtn">Cerrar</button></div>
+      <span id="settings-system"></span>
     </div>
-  </div>
+    <div class="settings-body">
+      <nav id="settings-cats" aria-label="Categorías de ajustes"></nav>
+      <div class="settings-pane">
+        <h3 id="settings-pane-title"></h3>
+        <p id="settings-pane-note"></p>
+        <div id="settings-rows"></div>
+      </div>
+    </div>
+  </section>
 
   <div id="toast"></div>
   <script src="node_modules/hls.js/dist/hls.min.js"></script>

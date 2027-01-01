@@ -17,5 +17,10 @@ contextBridge.exposeInMainWorld('api', {
   pickImage: () => ipcRenderer.invoke('game:pick-image'),
   addGame: data => ipcRenderer.invoke('game:add', data),
   updateGame: data => ipcRenderer.invoke('game:update', data),
-  removeGame: id => ipcRenderer.invoke('game:remove', id)
+  removeGame: id => ipcRenderer.invoke('game:remove', id),
+  openMediaApp: id => ipcRenderer.invoke('media:open-app', id),
+  openMediaFolder: id => ipcRenderer.invoke('media:open-folder', id),
+  mediaFolderCounts: () => ipcRenderer.invoke('media:folder-counts'),
+  osInfo: () => ipcRenderer.invoke('os:info'),
+  osAction: action => ipcRenderer.invoke('os:action', action)
 });

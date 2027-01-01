@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, screen, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const os = require('os');
+const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const { scanInstalled } = require('./scanner');
@@ -418,6 +419,165 @@ ipcMain.handle('store:open', (e, id) => {
   const parent = BrowserWindow.fromWebContents(e.sender);
   openStoreWindow(parent, url, 'Tienda');
   return { ok: true };
+});
+
+// ---------- Media: apps web y carpetas de medios ----------
+const MEDIA_APPS = {
+  youtube: 'https://www.youtube.com/tv',
+  netflix: 'https://www.netflix.com/',
+  disney: 'https://www.disneyplus.com/',
+  prime: 'https://www.primevideo.com/',
+  spotify: 'https://open.spotify.com/',
+  twitch: 'https://www.twitch.tv/',
+  crunchyroll: 'https://www.crunchyroll.com/'
+};
+ipcMain.handle('media:open-app', (e, id) => {
+  const url = MEDIA_APPS[id];
+  if (!url) return { ok: false, error: 'App de media no válida.' };
+  openStoreWindow(BrowserWindow.fromWebContents(e.sender), url, 'Media');
+  return { ok: true };
+});
+const MEDIA_FOLDERS = { videos: 'videos', music: 'music', pictures: 'pictures', downloads: 'downloads' };
+function mediaFolderPath(id) {
+  const key = MEDIA_FOLDERS[id];
+  if (!key) return '';
+  try { return app.getPath(key); } catch { return ''; }
+}
+ipcMain.handle('media:open-folder', async (_e, id) => {
+  const dir = mediaFolderPath(id);
+  if (!dir) return { ok: false, error: 'Carpeta no válida.' };
+  fs.mkdirSync(dir, { recursive: true });
+  const err = await shell.openPath(dir);
+  return err ? { ok: false, error: err } : { ok: true };
+});
+ipcMain.handle('media:folder-counts', () => {
+  const out = {};
+  for (const id of Object.keys(MEDIA_FOLDERS)) {
+    const dir = mediaFolderPath(id);
+    try { out[id] = dir ? fs.readdirSync(dir).filter(n => !n.startsWith('.')).length : 0; }
+    catch { out[id] = 0; }
+  }
+  return out;
+});
+
+// ---------- Ajustes del sistema operativo (shell) ----------
+function run(cmd, args) {
+  return new Promise(resolve => {
+    execFile(cmd, args, { timeout: 6000 }, (err, stdout) =>
+      resolve({ ok: !err, out: String(stdout || '').trim(), error: err ? err.message : '' }));
+  });
+}
+function runDetached(cmd, args) {
+  return new Promise(resolve => {
+    try {
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      child.once('error', err => resolve({ ok: false, error: err.message }));
+      child.once('spawn', () => { child.unref(); resolve({ ok: true }); });
+    } catch (err) { resolve({ ok: false, error: err.message }); }
+  });
+}
+async function linuxVolume() {
+  const wp = await run('wpctl', ['get-volume', '@DEFAULT_AUDIO_SINK@']);
+  if (wp.ok) {
+    const m = wp.out.match(/Volume:\s*([\d.]+)(\s*\[MUTED\])?/);
+    if (m) return { percent: Math.round(parseFloat(m[1]) * 100), muted: !!m[2], tool: 'wpctl' };
+  }
+  const pa = await run('pactl', ['get-sink-volume', '@DEFAULT_SINK@']);
+  if (pa.ok) {
+    const m = pa.out.match(/(\d+)%/);
+    const mute = await run('pactl', ['get-sink-mute', '@DEFAULT_SINK@']);
+    if (m) return { percent: Number(m[1]), muted: /yes/i.test(mute.out), tool: 'pactl' };
+  }
+  return null;
+}
+ipcMain.handle('os:info', async () => {
+  const displays = screen.getAllDisplays().map(d => ({
+    width: d.size.width, height: d.size.height,
+    scale: d.scaleFactor, refresh: d.displayFrequency || 0,
+    primary: d.id === screen.getPrimaryDisplay().id
+  }));
+  const nets = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const n of list || []) {
+      if (n.internal || n.family !== 'IPv4') continue;
+      nets.push({ name, address: n.address });
+    }
+  }
+  return {
+    platform: process.platform,
+    platformName: process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform,
+    hostname: os.hostname(),
+    release: os.release(),
+    online: net.online,
+    networks: nets,
+    displays,
+    volume: process.platform === 'linux' ? await linuxVolume() : null
+  };
+});
+// Solo acciones de una lista blanca: el renderer nunca manda comandos.
+ipcMain.handle('os:action', async (e, action) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const isWin = process.platform === 'win32';
+  const isLinux = process.platform === 'linux';
+  const openSettings = async (winUri, linuxCmds) => {
+    if (isWin) { await shell.openExternal(winUri); return { ok: true }; }
+    if (isLinux) {
+      for (const [cmd, args] of linuxCmds) {
+        const r = await runDetached(cmd, args);
+        if (r.ok) return { ok: true };
+      }
+      return { ok: false, error: 'No se encontró el panel de ajustes de tu Linux.' };
+    }
+    return { ok: false, error: 'Este sistema no permite abrir esos ajustes desde el launcher.' };
+  };
+  switch (action) {
+    case 'open-display-settings':
+      return openSettings('ms-settings:display', [['gnome-control-center', ['display']], ['systemsettings', ['kcm_kscreen']], ['xfce4-display-settings', []]]);
+    case 'open-sound-settings':
+      return openSettings('ms-settings:sound', [['gnome-control-center', ['sound']], ['systemsettings', ['kcm_pulseaudio']], ['pavucontrol', []]]);
+    case 'open-network-settings':
+      return openSettings('ms-settings:network', [['gnome-control-center', ['network']], ['systemsettings', ['kcm_networkmanagement']], ['nm-connection-editor', []]]);
+    case 'open-bluetooth-settings':
+      return openSettings('ms-settings:bluetooth', [['gnome-control-center', ['bluetooth']], ['systemsettings', ['kcm_bluetooth']], ['blueman-manager', []]]);
+    case 'open-system-settings':
+      return openSettings('ms-settings:', [['gnome-control-center', []], ['systemsettings', []], ['xfce4-settings-manager', []]]);
+    case 'volume-up':
+    case 'volume-down':
+    case 'volume-mute': {
+      if (!isLinux) return { ok: false, error: 'En Windows el volumen se cambia desde Ajustes de sonido.' };
+      const delta = action === 'volume-up' ? '5%+' : action === 'volume-down' ? '5%-' : null;
+      const wp = delta
+        ? await run('wpctl', ['set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', delta])
+        : await run('wpctl', ['set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle']);
+      if (wp.ok) return { ok: true, volume: await linuxVolume() };
+      const pa = delta
+        ? await run('pactl', ['set-sink-volume', '@DEFAULT_SINK@', action === 'volume-up' ? '+5%' : '-5%'])
+        : await run('pactl', ['set-sink-mute', '@DEFAULT_SINK@', 'toggle']);
+      if (pa.ok) return { ok: true, volume: await linuxVolume() };
+      return { ok: false, error: 'No se pudo cambiar el volumen en este Linux.' };
+    }
+    case 'suspend':
+      if (isWin) return runDetached('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+      if (isLinux) return runDetached('systemctl', ['suspend']);
+      return { ok: false, error: 'Suspender no está disponible en este sistema.' };
+    case 'restart':
+      if (isWin) return runDetached('shutdown.exe', ['/r', '/t', '0']);
+      if (isLinux) return runDetached('systemctl', ['reboot']);
+      return { ok: false, error: 'Reiniciar no está disponible en este sistema.' };
+    case 'shutdown':
+      if (isWin) return runDetached('shutdown.exe', ['/s', '/t', '0']);
+      if (isLinux) return runDetached('systemctl', ['poweroff']);
+      return { ok: false, error: 'Apagar no está disponible en este sistema.' };
+    case 'exit-desktop':
+      // Salir del shell: se cierra el launcher y queda el escritorio.
+      setTimeout(() => app.quit(), 150);
+      return { ok: true };
+    case 'minimize':
+      if (win) { win.setFullScreen(false); win.minimize(); }
+      return { ok: true };
+    default:
+      return { ok: false, error: 'Acción no válida.' };
+  }
 });
 
 app.whenReady().then(createWindow);

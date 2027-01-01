@@ -50,6 +50,9 @@
   let storeDeals = [], storeLoaded = false, storeLoadErrors = {};
   let storeZone = 'filters', storeHeaderIdx = 0, storeFilter = 'all', storeFilterIdx = 0, storeIndex = 0;
   let previewIndex = 0, actIdx = 0;
+  let mediaIdx = 0, mediaCardIdx = 0, mediaBtn = 0, mediaCounts = {};
+  let settingsCat = 0, settingsRow = 0, settingsZone = 'cats', osInfo = null;
+  let launcherSounds = localStorage.getItem('launcherSounds') !== 'off';
   const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Tienda'];
   const STABS = ['installed', 'owned', 'stores'];
   const EXPLORE_FILTERS = ['all', 'steam', 'epic', 'gog'];
@@ -66,6 +69,7 @@
   let lastScrollSound = 0;
 
   function playSystemSound(name) {
+    if (!launcherSounds) return;
     const source = systemSounds[name];
     if (!source) return;
     let sound = soundPlayers.get(name);
@@ -89,6 +93,7 @@
     if (tab === 'store') return [tab, storeZone, storeHeaderIdx, storeFilterIdx, storeIndex].join(':');
     if (zone === 'explore') return [tab, zone, sel, exploreZone, exploreHeaderIdx, exploreFilterIdx, exploreIndex].join(':');
     if (zone === 'library') return [tab, zone, lzone, stab, li, si, storeIdx].join(':');
+    if (tab === 'media') return [tab, zone, mainTabIdx, mediaIdx, mediaCardIdx, mediaBtn].join(':');
     return [tab, zone, mainTabIdx, sel, btn, previewIndex].join(':');
   }
   function setBackground(background) {
@@ -285,34 +290,125 @@
       : [STORE_NAME[g.store] || 'Local', isInstalled(g) ? 'Instalado' : 'No instalado', g.tagline]
           .filter(Boolean).join(' · ');
     renderActivities(isExplore || isLib || isStore ? null : g);
-    $('#play').textContent = isExplore || isLib || isStore ? 'Abrir' : 'Play';
+    renderProgressCard(isExplore || isLib || isStore ? null : g);
+    $('#play').textContent = isExplore || isLib || isStore ? 'Abrir' : 'Jugar';
     const info = $('.info'); info.classList.remove('swap'); void info.offsetWidth; info.classList.add('swap');
     const actions = $('.actions'); actions.classList.remove('swap'); void actions.offsetWidth; actions.classList.add('swap');
   }
 
-  function move(dx, dy) {
-    if (tab === 'media') {
-      if (zone === 'media-content') {
-        if (dy < 0) {
-          zone = 'header';
-          mainTabIdx = Math.min(2, 1 + topActions.length);
-        } else if (dx) {
-          zone = 'header';
-          mainTabIdx = clamp(mainTabIdx + dx, 2, 1 + topActions.length);
-        }
-      } else if (zone === 'header') {
-        if (dx) mainTabIdx = clamp(mainTabIdx + dx, 0, 1 + topActions.length);
-        if (dy > 0) {
-          if (mainTabIdx === 0) {
-            setTab('games');
-            zone = 'row';
-          } else if (mainTabIdx === 1) zone = 'media-content';
-          else zone = 'media-content';
-        }
+  // ---------- Media (como PS5) ----------
+  const MEDIA_APPS = [
+    { id: 'youtube', name: 'YouTube', glyph: '▶', desc: 'Videos y directos en pantalla grande.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
+    { id: 'netflix', name: 'Netflix', glyph: 'N', desc: 'Series y películas.', colors: ['#b00610', '#3d050a', '#0d0203'] },
+    { id: 'disney', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
+    { id: 'prime', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
+    { id: 'spotify', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
+    { id: 'twitch', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
+    { id: 'crunchyroll', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming.', colors: ['#f47521', '#8a3d08', '#180b02'] },
+    { id: 'videos', name: 'Videos', glyph: '▣', desc: 'Los videos guardados en esta PC.', colors: ['#5668d8', '#173d66', '#070a14'], folder: 'videos' },
+    { id: 'music', name: 'Música', glyph: '♪', desc: 'La música guardada en esta PC.', colors: ['#c2187a', '#5c0d3d', '#14040d'], folder: 'music' },
+    { id: 'pictures', name: 'Capturas y fotos', glyph: '▦', desc: 'Tus capturas e imágenes.', colors: ['#0e9f8a', '#075c50', '#02140f'], folder: 'pictures' }
+  ];
+  const mediaRow = $('#media-row');
+  const mediaTiles = MEDIA_APPS.map((app, i) => {
+    const t = el('div', 'tile media-tile');
+    t.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
+    t.append(el('span', 'media-glyph', app.glyph), el('div', 'name', app.name));
+    t.addEventListener('click', () => {
+      if (tab !== 'media') return;
+      if (mediaIdx === i && zone === 'media-row') activateMedia();
+      else { mediaIdx = i; zone = 'media-row'; renderMedia(); }
+    });
+    mediaRow.append(t);
+    return t;
+  });
+  async function openMediaApp(app) {
+    toast(`Abriendo ${app.name}…`);
+    const r = app.folder ? await window.api.openMediaFolder(app.folder) : await window.api.openMediaApp(app.id);
+    if (!r.ok) toast(r.error || 'No se pudo abrir.');
+  }
+  function renderMedia() {
+    const app = MEDIA_APPS[mediaIdx];
+    document.body.dataset.zone = zone;
+    document.querySelectorAll('.tab').forEach((button, i) =>
+      button.classList.toggle('controller-focus', zone === 'header' && i === mainTabIdx));
+    topActions.forEach((button, i) =>
+      button.classList.toggle('controller-focus', zone === 'header' && mainTabIdx === i + 2));
+    mediaTiles.forEach((t, i) => {
+      t.classList.toggle('sel', i === mediaIdx);
+      const name = t.querySelector('.name');
+      t.style.marginRight = i === mediaIdx && name ? (name.offsetWidth + 30) + 'px' : '';
+    });
+    mediaRow.style.transform = `translateX(${-Math.max(0, mediaIdx - 1) * 82}px)`;
+    setBackground(`radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
+    $('#media-title').textContent = app.name;
+    $('#media-title').classList.toggle('long', app.name.length > 14);
+    $('#media-desc').textContent = app.folder && mediaCounts[app.folder] != null
+      ? `${app.desc} ${mediaCounts[app.folder]} elementos en la carpeta.`
+      : app.desc;
+    $('#media-open').textContent = app.folder ? 'Abrir carpeta' : 'Abrir';
+    $('#media-open').classList.toggle('focus', mediaBtn === 0);
+    $('#media-folder').classList.toggle('focus', mediaBtn === 1);
+    const cards = [
+      ['Videos', mediaCounts.videos != null ? `${mediaCounts.videos} en tu carpeta` : 'Tu carpeta de videos', 'Reproduce lo que tengas guardado.', () => openMediaApp(MEDIA_APPS.find(a => a.id === 'videos'))],
+      ['Música', mediaCounts.music != null ? `${mediaCounts.music} en tu carpeta` : 'Tu carpeta de música', 'Escucha tu biblioteca local.', () => openMediaApp(MEDIA_APPS.find(a => a.id === 'music'))],
+      ['Capturas', mediaCounts.pictures != null ? `${mediaCounts.pictures} en tu carpeta` : 'Tu carpeta de imágenes', 'Mira tus capturas y fotos.', () => openMediaApp(MEDIA_APPS.find(a => a.id === 'pictures'))],
+      ['Descargas', mediaCounts.downloads != null ? `${mediaCounts.downloads} en tu carpeta` : 'Tu carpeta de descargas', 'Todo lo que bajaste a esta PC.', () => window.api.openMediaFolder('downloads')]
+    ];
+    const box = $('#media-cards');
+    box.replaceChildren();
+    cards.forEach(([kicker, title, sub, action], i) => {
+      const card = el('button', 'media-card' + (zone === 'media-cards' && i === mediaCardIdx ? ' focused' : ''));
+      card.append(el('div', 'a-kicker', kicker), el('div', 'a-title', title),
+        el('div', 'a-sub', sub), el('span', 'a-go', '›'));
+      card.addEventListener('click', () => { mediaCardIdx = i; zone = 'media-cards'; action(); });
+      box.append(card);
+    });
+    renderMediaProgress();
+  }
+  function moveMedia(dx, dy) {
+    if (zone === 'header') {
+      if (dx) mainTabIdx = clamp(mainTabIdx + dx, 0, 1 + topActions.length);
+      if (dy > 0) {
+        if (mainTabIdx === 0) { setTab('games'); return; }
+        zone = 'media-row';
       }
-      render();
+    } else if (zone === 'media-row') {
+      if (dy < 0) { zone = 'header'; mainTabIdx = 1; }
+      else if (dy > 0) { zone = 'media-actions'; mediaBtn = 0; }
+      else if (dx) mediaIdx = clamp(mediaIdx + dx, 0, MEDIA_APPS.length - 1);
+    } else if (zone === 'media-actions') {
+      if (dy < 0) zone = 'media-row';
+      else if (dy > 0) { zone = 'media-cards'; mediaCardIdx = 0; }
+      else if (dx) mediaBtn = clamp(mediaBtn + dx, 0, 1);
+    } else if (zone === 'media-cards') {
+      if (dy < 0) zone = 'media-actions';
+      else if (dx) mediaCardIdx = clamp(mediaCardIdx + dx, 0, 3);
+    }
+    renderMedia();
+  }
+  function activateMedia() {
+    if (zone === 'header') {
+      if (mainTabIdx < 2) {
+        if (mainTabIdx === 0) setTab('games');
+        else { zone = 'media-row'; renderMedia(); }
+      } else activateTopAction(mainTabIdx - 2);
       return;
     }
+    if (zone === 'media-cards') { document.querySelectorAll('.media-card')[mediaCardIdx]?.click(); return; }
+    const app = MEDIA_APPS[mediaIdx];
+    if (zone === 'media-actions' && mediaBtn === 1) {
+      window.api.openMediaFolder(app.folder || 'downloads').then(r => { if (!r.ok) toast(r.error); });
+      return;
+    }
+    openMediaApp(app);
+  }
+  $('#media-open').addEventListener('click', () => { zone = 'media-actions'; mediaBtn = 0; activateMedia(); });
+  $('#media-folder').addEventListener('click', () => { zone = 'media-actions'; mediaBtn = 1; activateMedia(); });
+  window.api.mediaFolderCounts().then(c => { mediaCounts = c || {}; if (tab === 'media') renderMedia(); }).catch(() => {});
+
+  function move(dx, dy) {
+    if (tab === 'media') { moveMedia(dx, dy); return; }
     if (zone === 'header') {
       if (dx) mainTabIdx = clamp(mainTabIdx + dx, 0, 1 + topActions.length);
       if (dy > 0) {
@@ -321,8 +417,8 @@
           zone = 'row';
         } else if (mainTabIdx === 1) {
           setTab('media');
-          zone = 'media-content';
-        } else zone = tab === 'games' ? 'row' : 'media-content';
+          return;
+        } else zone = 'row';
       }
       render();
       return;
@@ -366,9 +462,8 @@
     if (zone === 'header') {
       if (mainTabIdx < 2) {
         setTab(mainTabIdx === 0 ? 'games' : 'media');
-        if (tab === 'media') zone = 'media-content';
       } else activateTopAction(mainTabIdx - 2);
-      render();
+      if (tab === 'media') renderMedia(); else render();
       return;
     }
     if (tab !== 'games') return;
@@ -391,21 +486,21 @@
     if (sel === LIB) return enterInlineLibrary();
     if (sel === STORE) return openStoreSection();
     if (zone === 'activities') { document.querySelectorAll('.activity')[actIdx]?.click(); return; }
-    if (zone === 'row' || btn === 0) launchGame(games[sel - GAME_OFFSET]); else toast('Más opciones: próximamente');
+    if (zone === 'row' || btn === 0) launchGame(games[sel - GAME_OFFSET]); else $('#more').click();
   }
 
   function setTab(name) {
     tab = name; document.body.dataset.tab = name;
     if (name === 'games' || name === 'media') mainTabIdx = name === 'games' ? 0 : 1;
     if (name === 'games') zone = 'row';
-    if (name === 'media') zone = 'header';
+    if (name === 'media') zone = 'media-row';
     if (name === 'store') zone = 'store';
     document.body.dataset.zone = zone;
     if (name === 'games') render(true);
     else if (name === 'library' || name === 'explore' || name === 'store') {
       stopTrailer();
       applySystemHero(name);
-    } else { stopTrailer(); stopSystemVideo(); render(); }
+    } else if (name === 'media') { stopTrailer(); stopSystemVideo(); renderMedia(); }
     document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     if (name === 'explore' && !exploreLoaded) loadExplore();
     if (name === 'store') renderStore();
@@ -443,8 +538,51 @@
   document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   topActions.forEach((button, index) => button.addEventListener('click', () => activateTopAction(index)));
   $('#play').addEventListener('click', () => { zone = 'play'; btn = 0; render(); activate(); });
-  $('#more').addEventListener('click', () => toast('Más opciones: próximamente'));
+  $('#more').addEventListener('click', () => {
+    const g = games[sel - GAME_OFFSET];
+    if (g) toast(`${g.title} · ${STORE_NAME[g.store] || 'Local'} · ${isInstalled(g) ? 'Instalado' : 'No instalado'}${g.launches ? ' · ' + g.launches + ' inicios' : ''}`);
+  });
 
+
+  function renderProgressCard(g) {
+    const card = $('#progress-card');
+    if (!g) { card.replaceChildren(); return; }
+    const t = trophyData();
+    const unlocked = t.defs.filter(x => x.unlocked);
+    const pct = t.defs.length ? Math.round(unlocked.length / t.defs.length * 100) : 0;
+    const byTier = tier => unlocked.filter(x => x.tier === tier).length;
+    card.replaceChildren();
+    const head = el('div', 'pc-head');
+    const left = el('div'); left.append(el('div', 'pc-label', 'Progreso'), el('div', 'pc-value', pct + '%'));
+    const right = el('div'); right.append(el('div', 'pc-label', 'Trofeos'),
+      el('div', 'pc-value', unlocked.length + '/' + t.defs.length));
+    head.append(left, right);
+    const cups = el('div', 'pc-trophies');
+    [['gold', byTier('gold') + byTier('platinum')], ['silver', byTier('silver')], ['bronze', byTier('bronze')]]
+      .forEach(([tier, n]) => {
+        const span = el('span');
+        span.append(el('span', 'pc-cup ' + tier, '🏆'), el('span', '', String(n)));
+        cups.append(span);
+      });
+    card.append(head, cups);
+  }
+  function renderMediaProgress() {
+    const card = $('#media-progress');
+    const total = ['videos', 'music', 'pictures'].reduce((n, k) => n + (mediaCounts[k] || 0), 0);
+    card.replaceChildren();
+    const head = el('div', 'pc-head');
+    const left = el('div'); left.append(el('div', 'pc-label', 'Tu media'), el('div', 'pc-value', String(total)));
+    const right = el('div'); right.append(el('div', 'pc-label', 'Apps'), el('div', 'pc-value', String(MEDIA_APPS.length)));
+    head.append(left, right);
+    const cups = el('div', 'pc-trophies');
+    [['▣', mediaCounts.videos || 0], ['♪', mediaCounts.music || 0], ['▦', mediaCounts.pictures || 0]]
+      .forEach(([glyph, n]) => {
+        const span = el('span');
+        span.append(el('span', 'pc-cup', glyph), el('span', '', String(n)));
+        cups.append(span);
+      });
+    card.append(head, cups);
+  }
 
   // ---------- Tarjetas de actividades (como PS5) ----------
   function renderActivities(g) {
@@ -559,6 +697,8 @@
       exploreGrid.append(empty);
     }
     exploreErrors.replaceChildren();
+    Object.entries(exploreLoadErrors).forEach(([store, msg]) =>
+      exploreErrors.append(el('span', 'explore-error', `${STORE_NAME[store] || store}: ${msg}`)));
   }
   let exploreLoadErrors = {};
   async function loadExplore() {
@@ -671,7 +811,10 @@
       empty.append(retry);
       grid.append(empty);
     }
-    $('#store-errors').replaceChildren();
+    const storeErrors = $('#store-errors');
+    storeErrors.replaceChildren();
+    Object.entries(storeLoadErrors).forEach(([store, msg]) =>
+      storeErrors.append(el('span', 'store-error', `${STORE_NAME[store] || store}: ${msg}`)));
   }
   async function loadStoreDeals() {
     storeLoaded = false;
@@ -962,7 +1105,10 @@
       else if (libToolIdx === 1) rescan();
       else openGameForm();
     } else if (lzone === 'grid') launchGame(list[li]);
-    else if (lzone === 'side') toast(si === 0 ? 'Capturas: próximamente' : 'Mandos: próximamente');
+    else if (lzone === 'side') {
+      if (si === 0) { const r = await window.api.openMediaFolder('pictures'); if (!r.ok) toast(r.error); }
+      else openSettings('controllers');
+    }
     else if (lzone === 'stores') {
       const s = STORES[storeIdx]; toast(`Abriendo ${s.name}…`);
       const r = await window.api.openStore(s.id); if (!r.ok) toast('No se pudo abrir la tienda.');
@@ -987,6 +1133,7 @@
   let overlayIdx = 0;
   let editingGameId = null;
   let confirmAction = null;
+  let confirmReturn = null;
 
   const TROPHY_POINTS = { bronze: 10, silver: 25, gold: 50, platinum: 100 };
   function trophyData() {
@@ -1062,6 +1209,7 @@
     if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   function moveOverlay(dx, dy) {
+    if (overlay === 'settings') { moveSettings(dx, dy); return; }
     if (!overlayFocus.length) return;
     const step = dx || dy;
     if (step) overlayIdx = clamp(overlayIdx + step, 0, overlayFocus.length - 1);
@@ -1069,12 +1217,24 @@
     playScrollSound();
   }
   function activateOverlay() {
+    if (overlay === 'settings') {
+      if (settingsZone === 'cats') { settingsZone = 'rows'; settingsRow = 0; paintSettings(); return; }
+      document.querySelectorAll('#settings-rows .settings-row')[settingsRow]?.click();
+      return;
+    }
     const node = overlayFocus[overlayIdx];
     if (!node) return;
     if (node.tagName === 'INPUT') node.focus();
     else node.click();
   }
   function closeOverlay() {
+    if (overlay === 'confirm' && confirmReturn) {
+      const back = confirmReturn;
+      confirmReturn = null;
+      $('#confirm').hidden = true;
+      back();
+      return;
+    }
     $('#profile').hidden = true;
     $('#gameform').hidden = true;
     $('#confirm').hidden = true;
@@ -1151,6 +1311,8 @@
   });
   function confirmRemoveGame(game) {
     $('#confirm-title').textContent = '¿Quitar «' + game.title + '»?';
+    $('#confirm-ok').textContent = 'Quitar';
+    confirmReturn = null;
     $('#confirm-text').textContent = 'Solo se quita del launcher. El juego no se desinstala de tu PC.';
     confirmAction = async () => {
       const r = await window.api.removeGame(game.id);
@@ -1161,8 +1323,14 @@
     $('#confirm').hidden = false;
     setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
   }
-  $('#confirm-cancel').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
-  $('#confirm-ok').addEventListener('click', () => { const fn = confirmAction; closeOverlay(); if (fn) fn(); });
+  $('#confirm-cancel').addEventListener('click', () => { playSystemSound('back'); confirmAction = null; closeOverlay(); });
+  $('#confirm-ok').addEventListener('click', () => {
+    const fn = confirmAction;
+    confirmAction = null;
+    $('#confirm').hidden = true;
+    overlay = null;
+    if (fn) fn();
+  });
 
 
   // ---------- Buscar y ajustes ----------
@@ -1196,20 +1364,159 @@
   }
   $('#search-input').addEventListener('input', renderSearchResults);
   $('#search-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
-  async function openSettings() {
+  // ---------- Ajustes del sistema operativo (shell, como PS5) ----------
+  const SETTINGS_CATS = [
+    { id: 'screen', name: 'Pantalla', glyph: '▣', note: 'Pantalla completa del launcher y ajustes de pantalla del sistema.' },
+    { id: 'sound', name: 'Sonido', glyph: '♫', note: 'Volumen del sistema y sonidos del launcher.' },
+    { id: 'network', name: 'Red', glyph: '◉', note: 'Estado de conexión y ajustes de red del sistema.' },
+    { id: 'controllers', name: 'Mandos', glyph: '✚', note: 'Mandos conectados y Bluetooth del sistema.' },
+    { id: 'power', name: 'Energía', glyph: '⏻', note: 'Suspender, reiniciar o apagar la PC. Todo pide confirmación.' },
+    { id: 'launcher', name: 'Launcher', glyph: '⌂', note: 'Perfil, biblioteca y salir al escritorio.' }
+  ];
+  async function osAction(action, okMsg) {
+    const r = await window.api.osAction(action);
+    if (!r.ok) toast(r.error || 'No se pudo hacer en este sistema.');
+    else if (okMsg) toast(okMsg);
+    return r;
+  }
+  function confirmSystem(title, text, okLabel, action) {
+    $('#confirm-title').textContent = title;
+    $('#confirm-text').textContent = text;
+    $('#confirm-ok').textContent = okLabel;
+    confirmReturn = () => { overlay = 'settings'; paintSettings(); };
+    confirmAction = async () => {
+      confirmReturn = null;
+      const r = await osAction(action);
+      if (r.ok && action !== 'exit-desktop') { overlay = 'settings'; paintSettings(); }
+    };
+    $('#confirm').hidden = false;
+    setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
+  }
+  function settingsRows() {
+    const info = osInfo || {};
+    const disp = (info.displays || []).find(d => d.primary) || (info.displays || [])[0];
+    const vol = info.volume;
+    const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
+    const row = (title, sub, value, action, danger) => ({ title, sub, value, action, danger });
+    switch (SETTINGS_CATS[settingsCat].id) {
+      case 'screen': return [
+        row('Pantalla completa', 'El launcher ocupa toda la pantalla, como consola.', window.__fsState || '—', async () => {
+          window.__fsState = await window.api.toggleFullscreen() ? 'Activada' : 'Desactivada';
+          paintSettings();
+        }),
+        row('Pantalla principal', disp ? `${disp.width} × ${disp.height}${disp.refresh ? ' · ' + Math.round(disp.refresh) + ' Hz' : ''} · escala ${Math.round((disp.scale || 1) * 100)}%` : 'Sin datos de pantalla.', (info.displays || []).length + ((info.displays || []).length === 1 ? ' pantalla' : ' pantallas'), null),
+        row('Ajustes de pantalla del sistema', `Resolución, HDR y monitores en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-display-settings'))
+      ];
+      case 'sound': return [
+        row('Volumen del sistema', vol ? 'Sube o baja el volumen general de la PC.' : `En ${info.platformName || 'este sistema'} el volumen se cambia en sus ajustes de sonido.`,
+          vol ? (vol.muted ? 'Silenciado' : vol.percent + '%') : '›',
+          vol ? async () => { const r = await osAction('volume-up'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } }
+              : () => osAction('open-sound-settings')),
+        ...(vol ? [
+          row('Bajar volumen', 'Reduce el volumen general 5%.', '−', async () => { const r = await osAction('volume-down'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } }),
+          row(vol.muted ? 'Quitar silencio' : 'Silenciar', 'Silencia o reactiva el sonido de la PC.', vol.muted ? 'Silenciado' : 'Activo', async () => { const r = await osAction('volume-mute'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } })
+        ] : []),
+        row('Sonidos del launcher', 'Sonidos al moverte, aceptar y volver.', launcherSounds ? 'Activados' : 'Desactivados', () => {
+          launcherSounds = !launcherSounds;
+          localStorage.setItem('launcherSounds', launcherSounds ? 'on' : 'off');
+          if (launcherSounds) playSystemSound('select');
+          paintSettings();
+        }),
+        row('Ajustes de sonido del sistema', `Salida, entrada y dispositivos en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-sound-settings'))
+      ];
+      case 'network': return [
+        row('Conexión', info.online ? 'Conectado a internet.' : 'Sin conexión a internet.', info.online ? 'En línea' : 'Sin conexión', async () => { await refreshOsInfo(); paintSettings(); }),
+        ...((info.networks || []).length
+          ? info.networks.map(n => row(n.name, 'Dirección en tu red local.', n.address, null))
+          : [row('Red local', 'No se detectó ninguna red local activa.', '—', null)]),
+        row('Ajustes de red del sistema', `Wi-Fi, Ethernet y VPN en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-network-settings'))
+      ];
+      case 'controllers': return [
+        ...(pads.length
+          ? pads.map((g, i) => row('Mando ' + (i + 1), g.id, g.mapping === 'standard' ? 'Estándar' : 'Conectado', null))
+          : [row('Sin mandos conectados', 'Conecta un mando por cable o Bluetooth y pulsa un botón.', '—', async () => { paintSettings(); })]),
+        row('Actualizar mandos', 'Vuelve a buscar mandos conectados.', '›', () => paintSettings()),
+        row('Bluetooth del sistema', `Empareja mandos y audífonos en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-bluetooth-settings'))
+      ];
+      case 'power': return [
+        row('Suspender', 'La PC duerme y despierta donde ibas.', '›', () => confirmSystem('¿Suspender la PC?', 'El launcher y tus juegos quedan en pausa.', 'Suspender', 'suspend')),
+        row('Reiniciar', 'Cierra todo y vuelve a encender la PC.', '›', () => confirmSystem('¿Reiniciar la PC?', 'Guarda tu partida antes: se cerrará todo.', 'Reiniciar', 'restart'), true),
+        row('Apagar', 'Cierra todo y apaga la PC.', '›', () => confirmSystem('¿Apagar la PC?', 'Guarda tu partida antes: se cerrará todo.', 'Apagar', 'shutdown'), true),
+        row('Minimizar launcher', 'Sale de pantalla completa y minimiza la ventana.', '›', () => osAction('minimize')),
+        row('Salir al escritorio', 'Cierra el launcher y queda tu escritorio.', '›', () => confirmSystem('¿Salir al escritorio?', 'Se cierra el launcher. Tus juegos no se desinstalan.', 'Salir', 'exit-desktop'))
+      ];
+      default: return [
+        row('Perfil y trofeos', 'Tu nombre, avatar, nivel y trofeos locales.', '›', () => { closeOverlay(); openProfile(); }),
+        row('Agregar juego de PC', 'Suma un juego que no detectó ninguna tienda.', '›', () => { closeOverlay(); openGameForm(); }),
+        row('Buscar juegos de nuevo', 'Vuelve a escanear Steam, Epic y GOG.', '›', () => { closeOverlay(); rescan(); }),
+        row('Ajustes del sistema', `Abre todos los ajustes de ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-system-settings')),
+        row('Equipo', info.hostname ? `${info.hostname} · ${info.platformName || ''}` : 'Sin datos del equipo.', info.release || '', null)
+      ];
+    }
+  }
+  async function refreshOsInfo() {
+    try { osInfo = await window.api.osInfo(); } catch { osInfo = null; }
+    try { window.__fsState = await window.api.isFullscreen() ? 'Activada' : 'Desactivada'; } catch {}
+  }
+  function paintSettings() {
+    const cats = $('#settings-cats');
+    cats.replaceChildren();
+    SETTINGS_CATS.forEach((cat, i) => {
+      const b = el('button', 'settings-cat' + (i === settingsCat ? ' active' : '') +
+        (settingsZone === 'cats' && i === settingsCat ? ' focused' : ''));
+      b.append(el('span', 'cat-glyph', cat.glyph), el('span', '', cat.name));
+      b.addEventListener('click', () => { settingsCat = i; settingsRow = 0; settingsZone = 'cats'; paintSettings(); });
+      cats.append(b);
+    });
+    $('#settings-pane-title').textContent = SETTINGS_CATS[settingsCat].name;
+    $('#settings-pane-note').textContent = SETTINGS_CATS[settingsCat].note;
+    $('#settings-system').textContent = osInfo
+      ? `${osInfo.platformName} · ${osInfo.online ? 'En línea' : 'Sin conexión'}` : '';
+    const rows = settingsRows();
+    settingsRow = clamp(settingsRow, 0, Math.max(0, rows.length - 1));
+    const box = $('#settings-rows');
+    box.replaceChildren();
+    rows.forEach((r, i) => {
+      const b = el('button', 'settings-row' + (r.danger ? ' danger' : '') +
+        (settingsZone === 'rows' && i === settingsRow ? ' focused' : ''));
+      const main = el('span', 'row-main');
+      main.append(el('span', 'row-title', r.title));
+      if (r.sub) main.append(el('span', 'row-sub', r.sub));
+      b.append(main, el('span', 'row-value', r.value || ''));
+      if (!r.action) b.disabled = true;
+      b.addEventListener('click', () => {
+        settingsRow = i; settingsZone = 'rows';
+        if (r.action) r.action();
+        paintSettings();
+      });
+      box.append(b);
+      if (settingsZone === 'rows' && i === settingsRow) b.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  }
+  function moveSettings(dx, dy) {
+    if (settingsZone === 'cats') {
+      if (dy) { settingsCat = clamp(settingsCat + dy, 0, SETTINGS_CATS.length - 1); settingsRow = 0; }
+      if (dx > 0) settingsZone = 'rows';
+    } else {
+      const count = settingsRows().length;
+      if (dy) settingsRow = clamp(settingsRow + dy, 0, Math.max(0, count - 1));
+      if (dx < 0) settingsZone = 'cats';
+    }
+    paintSettings();
+    playScrollSound();
+  }
+  async function openSettings(catId) {
     $('#settings').hidden = false;
-    setOverlay('settings', [$('#set-fullscreen'), $('#set-rescan'), $('#set-add'), $('#set-profile'), $('#settings-close')]);
-    try { $('#set-fullscreen-state').textContent = await window.api.isFullscreen() ? 'Activada' : 'Desactivada'; }
-    catch { $('#set-fullscreen-state').textContent = '—'; }
+    overlay = 'settings';
+    overlayFocus = [];
+    settingsZone = 'cats';
+    settingsRow = 0;
+    if (catId) settingsCat = Math.max(0, SETTINGS_CATS.findIndex(c => c.id === catId));
+    paintSettings();
+    await refreshOsInfo();
+    if (overlay === 'settings') paintSettings();
   }
   $('#settings-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
-  $('#set-fullscreen').addEventListener('click', async () => {
-    const on = await window.api.toggleFullscreen();
-    $('#set-fullscreen-state').textContent = on ? 'Activada' : 'Desactivada';
-  });
-  $('#set-rescan').addEventListener('click', () => { closeOverlay(); rescan(); });
-  $('#set-add').addEventListener('click', () => { closeOverlay(); openGameForm(); });
-  $('#set-profile').addEventListener('click', () => { closeOverlay(); openProfile(); });
 
   // ---------- Entradas ----------
   const nav = (dx, dy) => {
@@ -1231,7 +1538,9 @@
     if (!isBackFocused()) playSystemSound('select');
     return tab === 'library' || (tab === 'games' && zone === 'library')
       ? activateLib()
-      : tab === 'explore' ? activateExplore() : tab === 'store' ? activateStorePage() : activate();
+      : tab === 'explore' ? activateExplore()
+      : tab === 'store' ? activateStorePage()
+      : tab === 'media' ? activateMedia() : activate();
   };
   const goBack = () => {
     if (overlay) { playSystemSound('back'); closeOverlay(); }
@@ -1242,10 +1551,13 @@
       playSystemSound('back');
       zone = 'row';
       render();
-    } else if (tab === 'media' && zone !== 'header') {
+    } else if (tab === 'media' && zone !== 'media-row') {
       playSystemSound('back');
-      zone = 'header';
-      render();
+      zone = 'media-row';
+      renderMedia();
+    } else if (tab === 'media') {
+      playSystemSound('back');
+      setTab('games');
     }
   };
   addEventListener('click', event => {
@@ -1272,7 +1584,7 @@
     else if ((k === 'r' || k === 'R') && (tab === 'library' || (tab === 'games' && zone === 'library'))) rescan();
     else if (!overlay && (k === 'e' || k === 'E') && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) openGameForm(list[li]);
     else if (!overlay && k === 'Delete' && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) confirmRemoveGame(list[li]);
-    else if (k === 'Tab') { e.preventDefault(); if (tab !== 'library' && tab !== 'explore' && tab !== 'store') setTab(tab === 'games' ? 'media' : 'games'); }
+    else if (k === 'Tab') { e.preventDefault(); if (!overlay && tab !== 'library' && tab !== 'explore' && tab !== 'store') setTab(tab === 'games' ? 'media' : 'games'); }
   });
 
   // Control (Gamepad API): D-pad / stick, A = aceptar, B = volver, X = actualizar, Y = ordenar.
@@ -1323,7 +1635,7 @@
         }
         else if (tab === 'explore') { closeExplore(); setTab('media'); }
         else if (tab === 'store') { closeStoreSection(); setTab('media'); }
-        else { setTab('media'); render(); }
+        else setTab('media');
       }, false);
     }
     else Object.keys(held).forEach(key => { held[key] = 0; });
