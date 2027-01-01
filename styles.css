@@ -107,8 +107,10 @@ body[data-tab="games"][data-zone="explore"] .tile.sel::after{opacity:1}
 @keyframes selectPulse{0%,100%{box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 18px rgba(255,255,255,.12)}
   50%{box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 30px rgba(255,255,255,.32)}}
 @media (prefers-reduced-motion:reduce){.tile.sel::after{animation:none}}
-.tile .name{position:absolute;left:calc(100% + 14px);top:50px;white-space:nowrap;font-size:20px;font-weight:300;
-  opacity:0;transition:opacity .25s;text-shadow:0 1px 6px rgba(0,0,0,.7)}
+/* Como en PS5: el nombre va DEBAJO del icono grande seleccionado,
+   alineado a su izquierda y pasando por debajo de los demás iconos. */
+.tile .name{position:absolute;left:2px;top:calc(100% + 12px);white-space:nowrap;font-size:20px;font-weight:300;
+  opacity:0;transition:opacity .25s;text-shadow:0 1px 6px rgba(0,0,0,.7);pointer-events:none}
 .tile.sel .name{opacity:1}
 .system-tile{background:rgba(255,255,255,.08);display:grid;place-items:center}
 .system-tile.explore{background:linear-gradient(145deg,rgba(31,145,190,.35),rgba(255,255,255,.06))}

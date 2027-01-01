@@ -252,12 +252,9 @@
       button.classList.toggle('controller-focus', focused);
       button.classList.toggle('media-focus', tab === 'media' && focused);
     });
-    tiles.forEach((t, i) => {
-      t.classList.toggle('sel', i === sel);
-      // Como en PS5: el nombre va junto al icono grande y empuja los demás.
-      const name = t.querySelector('.name');
-      t.style.marginRight = i === sel && name ? (name.offsetWidth + 30) + 'px' : '';
-    });
+    // Como en PS5: el nombre va debajo del icono grande (ver .tile .name
+    // en styles.css) y la fila de iconos queda alineada arriba, sin empujes.
+    tiles.forEach((t, i) => t.classList.toggle('sel', i === sel));
     document.querySelectorAll('.activity').forEach((c, i) =>
       c.classList.toggle('focused', zone === 'activities' && i === actIdx));
     row.style.transform = `translateX(${-Math.max(0, sel - 1) * 82}px)`; // el icono anterior queda visible, como en PS5
@@ -362,11 +359,8 @@
       button.classList.toggle('controller-focus', zone === 'header' && i === mainTabIdx));
     topActions.forEach((button, i) =>
       button.classList.toggle('controller-focus', zone === 'header' && mainTabIdx === i + 2));
-    mediaTiles.forEach((t, i) => {
-      t.classList.toggle('sel', i === mediaIdx);
-      const name = t.querySelector('.name');
-      t.style.marginRight = i === mediaIdx && name ? (name.offsetWidth + 30) + 'px' : '';
-    });
+    // Igual que en Games: nombre debajo del icono, fila sin empujes.
+    mediaTiles.forEach((t, i) => t.classList.toggle('sel', i === mediaIdx));
     mediaRow.style.transform = `translateX(${-Math.max(0, mediaIdx - 1) * 82}px)`;
     setBackground(`radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
     $('#media-title').textContent = app.name;
