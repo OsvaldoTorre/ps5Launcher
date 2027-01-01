@@ -6,6 +6,7 @@ const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const { scanInstalled } = require('./scanner');
+const accounts = require('./accounts');
 
 // games.json = juegos manuales o ajustes sobre los detectados (portada, hero, tagline, "hidden"...).
 const MANUAL = path.join(__dirname, 'games.json');
@@ -87,6 +88,22 @@ async function loadGames(force) {
       hero: m.heroPath && fs.existsSync(m.heroPath) ? pathToFileURL(m.heroPath).href : ''
     });
   }
+  // Biblioteca de las cuentas conectadas (Steam/Epic/GOG/Xbox): se suma a lo
+  // local sin pisarlo. Si el juego ya está instalado, manda el instalado y
+  // la cuenta solo aporta portada, logros y tiempo jugado.
+  for (const ag of accounts.accountGames()) {
+    const hit = list.find(d => d.id === ag.id || (d.store === ag.store && norm(d.title) === norm(ag.title)));
+    if (hit) {
+      hit.fromAccount = true;
+      hit.externalId = hit.externalId || ag.externalId;
+      hit.installUri = hit.installUri || ag.installUri;
+      if (!hit.cover && ag.cover) hit.cover = ag.cover;
+      if (!hit.hero && ag.hero) hit.hero = ag.hero;
+      if (ag.achievements) hit.achievements = ag.achievements;
+      if (ag.playtimeMinutes) hit.playtimeMinutes = ag.playtimeMinutes;
+      if (ag.lastPlayed) hit.lastPlayed = Math.max(hit.lastPlayed || 0, ag.lastPlayed);
+    } else list.push({ ...ag });
+  }
   list = list.filter(g => !g.hidden);
   let demo = false;
   if (!list.length) { list = readJson(DEMO, []); demo = true; } // sin juegos: se muestran ejemplos
@@ -104,6 +121,13 @@ function markPlayed(id) {
   try { writeJson(playedFile(), p); } catch {}
   if (cache) cache.forEach(g => { if (g.id === id) { g.lastPlayed = p[id].last; g.launches = p[id].launches; } });
 }
+
+// Cuentas de plataformas (Ajustes → Usuarios y cuentas).
+accounts.register(ipcMain, {
+  userData: app.getPath('userData'),
+  getParent: e => BrowserWindow.fromWebContents(e.sender),
+  onLibraryChanged: () => { cache = null; }
+});
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -400,7 +424,7 @@ ipcMain.handle('game:launch', async (_e, id) => {
   const g = (await loadGames()).find(x => x.id === id);
   if (!g) return { ok: false, error: 'Juego no encontrado.' };
   if (g.demo) return { ok: false, error: 'Es un juego de ejemplo. Instala uno desde Steam, Epic o GOG.' };
-  if (g.installed === false) return { ok: false, error: 'Este juego no está instalado.' };
+  if (g.installed === false) return { ok: false, error: 'Este juego no está instalado. Descárgalo desde su tienda.' };
   if (g.uri) {
     if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(g.uri)) return { ok: false, error: 'Enlace no permitido.' };
     await shell.openExternal(g.uri); markPlayed(id); return { ok: true };
@@ -414,11 +438,30 @@ ipcMain.handle('game:launch', async (_e, id) => {
   });
 });
 
+// Descargar un juego de tu biblioteca que no está instalado: se abre la
+// tienda oficial para instalarlo ahí (Xbox: su tienda, sin descarga directa).
+ipcMain.handle('game:download', async (_e, id) => {
+  const g = (await loadGames()).find(x => x.id === id);
+  if (!g) return { ok: false, error: 'Juego no encontrado.' };
+  if (g.demo) return { ok: false, error: 'Es un juego de ejemplo.' };
+  if (g.installed !== false) return { ok: false, error: 'Este juego ya está instalado.' };
+  const uri = g.installUri || '';
+  if (!/^(steam|com\.epicgames\.launcher|goggalaxy|ms-windows-store):/i.test(uri))
+    return { ok: false, error: 'Esta plataforma no permite abrir la descarga desde el launcher. Instálalo desde su tienda.' };
+  try {
+    await shell.openExternal(uri);
+    return { ok: true, store: g.store };
+  } catch {
+    return { ok: false, error: 'No se pudo abrir la tienda oficial. Revisa que esté instalada en esta PC.' };
+  }
+});
+
 // Tiendas: se abren en una ventana propia (la sesión se conserva entre aperturas).
 const STORES = {
   steam: 'https://store.steampowered.com/',
   epic: 'https://store.epicgames.com/',
-  gog: 'https://www.gog.com/'
+  gog: 'https://www.gog.com/',
+  xbox: 'https://www.xbox.com/es-MX/games/store'
 };
 function openStoreWindow(parent, url, title) {
   const w = new BrowserWindow({

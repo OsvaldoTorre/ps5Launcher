@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' https://media-cdn.epicgames.com; img-src 'self' data: file: https://cdn.cloudflare.steamstatic.com https://shared.akamai.steamstatic.com https://cdn1.epicgames.com https://cdn2.unrealengine.com https://images.gog-statics.com; media-src 'self' file: https://cdn.cloudflare.steamstatic.com https://media-cdn.epicgames.com; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' https://media-cdn.epicgames.com; img-src 'self' data: file: https:; media-src 'self' file: https://cdn.cloudflare.steamstatic.com https://media-cdn.epicgames.com; style-src 'self' 'unsafe-inline'">
   <title>Launcher</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -80,6 +80,7 @@
       <button class="stab" data-s="steam">Steam</button>
       <button class="stab" data-s="epic">Epic Games</button>
       <button class="stab" data-s="gog">GOG</button>
+      <button class="stab" data-s="xbox">Xbox</button>
     </div>
     <h3 id="lib-section"></h3>
     <div class="infobar">
@@ -212,6 +213,19 @@
       <div class="modal-actions">
         <button id="gf-cancel" class="pillbtn">Cancelar</button>
         <button id="gf-save" class="pillbtn primary">Guardar juego</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="credentials" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="credentials-title">
+      <h2 id="credentials-title">Credenciales</h2>
+      <p id="credentials-note" class="profile-note"></p>
+      <div id="credentials-fields"></div>
+      <p id="credentials-error" class="gf-error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="credentials-cancel" class="pillbtn">Cancelar</button>
+        <button id="credentials-save" class="pillbtn primary">Guardar</button>
       </div>
     </div>
   </div>

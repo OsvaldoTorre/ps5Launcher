@@ -10,6 +10,7 @@ Launcher de juegos para PC con una interfaz inspirada en PlayStation 5. Reúne j
 - Detecta instalaciones de **Epic Games** y **GOG** en Windows.
 - Permite agregar, editar y quitar juegos de PC desde la interfaz (Biblioteca → Agregar juego), además de los accesos manuales de `games.json`.
 - Perfil con avatar, nombre, nivel y trofeos locales basados en los inicios registrados en esta PC.
+- Conexión de cuentas de **Steam, Epic Games, GOG y Xbox** (Ajustes → Usuarios y cuentas): biblioteca completa con portadas, logros donde la plataforma los entrega y descarga abriendo la tienda oficial. Xbox solo biblioteca y logros, sin descarga directa.
 - Muestra una biblioteca, una sección Explorar y ofertas/juegos gratis.
 - Inicio estilo PS5 con tarjetas de actividades, buscador de juegos y ajustes (pantalla completa, reescaneo, agregar juego y perfil).
 - Incluye navegación con teclado, mouse y mandos compatibles con la Gamepad API del navegador.
@@ -170,6 +171,7 @@ ps5-launcher/
 ├── main.js             # Ventanas, IPC, escaneo y lanzamiento
 ├── preload.js          # API segura entre la interfaz y Electron
 ├── scanner.js          # Detección de juegos instalados
+├── accounts.js         # Cuentas Steam/Epic/GOG/Xbox (sesión oficial, token local)
 └── package.json        # Dependencias y comandos npm
 ```
 
@@ -181,6 +183,8 @@ ps5-launcher/
 - Parte del arte descargado puede guardarse en la caché de datos de usuario.
 - Explorar, las promociones y la consulta de algunos recursos gráficos requieren conexión a servicios de Steam, Epic Games o GOG.
 - La aplicación no solicita credenciales de esas tiendas para escanear instalaciones locales. Las páginas de tienda se abren en una ventana propia y mantienen su sesión local de navegador.
+- Al conectar una cuenta, la sesión se inicia en la página oficial de la plataforma y el launcher nunca ve ni guarda tu contraseña: solo guarda el acceso (token o id de cuenta) en el directorio de datos de usuario, cifrado con el llavero del sistema cuando está disponible. Desconectar borra ese acceso y la biblioteca de esa cuenta; lo local no se toca.
+- Steam conecta sin credenciales (OpenID); su API key es opcional y solo hace falta si tu perfil es privado. Epic, GOG y Xbox exigen credenciales de app para leer tu biblioteca: las pegas tú en Ajustes → Usuarios y cuentas → Credenciales y quedan cifradas en tu PC, nunca en el repo. Para Xbox registra una app en Microsoft con redirect `http://localhost` y pega su Client ID.
 
 ## Solución de problemas
 

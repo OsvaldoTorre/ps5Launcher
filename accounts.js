@@ -1,0 +1,556 @@
+// Cuentas de plataformas: Steam, Epic Games, GOG y Xbox.
+//
+// Reglas de la casa:
+// - La sesión se inicia en la página oficial de cada plataforma, en una
+//   ventana propia. El launcher nunca ve ni guarda la contraseña.
+// - Solo se guarda el acceso (token / id de cuenta) en los datos del
+//   usuario, cifrado con safeStorage cuando el sistema lo permite.
+// - Ninguna clave va en el repo: las credenciales de app que cada
+//   plataforma exige (Epic, GOG, Xbox) y la API key opcional de Steam
+//   las pega el dueño en Ajustes → Usuarios y cuentas y viven cifradas
+//   junto al token, nunca se devuelven a la interfaz.
+// - Sin cuenta conectada todo lo local sigue igual: portadas, trofeos
+//   locales y juegos agregados a mano no dependen de esto.
+const { BrowserWindow, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const PLATFORMS = {
+  steam: {
+    name: 'Steam',
+    needs: [], // OpenID no pide credenciales; la API key es opcional.
+    optional: ['apiKey'],
+    note: 'Sesión oficial de Steam. Sin API key usa tu perfil público; con tu API key (opcional) lee biblioteca y logros aunque el perfil sea privado.'
+  },
+  epic: {
+    name: 'Epic Games',
+    needs: ['clientId', 'clientSecret'],
+    note: 'Epic pide credenciales de app para leer tu biblioteca: pega tu Client ID y Client Secret y luego inicia sesión en la página oficial de Epic.'
+  },
+  gog: {
+    name: 'GOG',
+    needs: ['clientId', 'clientSecret'],
+    note: 'GOG pide credenciales de app para leer tu biblioteca: pega tu Client ID y Client Secret y luego inicia sesión en la página oficial de GOG.'
+  },
+  xbox: {
+    name: 'Xbox',
+    needs: ['clientId'],
+    note: 'Xbox es la más cerrada: biblioteca y logros, sin descarga directa. Necesita el Client ID de tu app registrada en Microsoft (redirect http://localhost) y sesión oficial de Microsoft.'
+  }
+};
+const CRED_LABEL = { clientId: 'Client ID', clientSecret: 'Client Secret', apiKey: 'API key de Steam (opcional)' };
+
+let userDataDir = '';
+let cache = null;
+const file = () => path.join(userDataDir, 'accounts.json');
+
+function encrypt(text) {
+  if (!text) return '';
+  try {
+    if (safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(text).toString('base64');
+  } catch {}
+  return 'plain:' + Buffer.from(text, 'utf8').toString('base64');
+}
+function decrypt(value) {
+  if (!value || typeof value !== 'string') return '';
+  try {
+    if (value.startsWith('enc:')) return safeStorage.decryptString(Buffer.from(value.slice(4), 'base64'));
+    if (value.startsWith('plain:')) return Buffer.from(value.slice(6), 'base64').toString('utf8');
+  } catch {}
+  return '';
+}
+function readAll() {
+  if (cache) return cache;
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(file(), 'utf8')); } catch {}
+  cache = {};
+  for (const id of Object.keys(PLATFORMS)) {
+    const a = raw[id] || {};
+    cache[id] = {
+      accountName: a.accountName || '',
+      avatar: a.avatar || '',
+      externalId: a.externalId || '',
+      connectedAt: a.connectedAt || 0,
+      lastSync: a.lastSync || 0,
+      syncError: a.syncError || '',
+      achievements: a.achievements || null, // { unlocked, total } o null si la plataforma no lo dio
+      games: Array.isArray(a.games) ? a.games : [],
+      secrets: {
+        accessToken: decrypt(a.secrets?.accessToken),
+        refreshToken: decrypt(a.secrets?.refreshToken),
+        clientId: decrypt(a.secrets?.clientId),
+        clientSecret: decrypt(a.secrets?.clientSecret),
+        apiKey: decrypt(a.secrets?.apiKey)
+      },
+      tokenExpiresAt: a.tokenExpiresAt || 0
+    };
+  }
+  return cache;
+}
+function saveAll() {
+  const out = {};
+  for (const [id, a] of Object.entries(readAll())) {
+    out[id] = {
+      accountName: a.accountName, avatar: a.avatar, externalId: a.externalId,
+      connectedAt: a.connectedAt, lastSync: a.lastSync, syncError: a.syncError,
+      achievements: a.achievements, games: a.games, tokenExpiresAt: a.tokenExpiresAt,
+      secrets: {
+        accessToken: encrypt(a.secrets.accessToken),
+        refreshToken: encrypt(a.secrets.refreshToken),
+        clientId: encrypt(a.secrets.clientId),
+        clientSecret: encrypt(a.secrets.clientSecret),
+        apiKey: encrypt(a.secrets.apiKey)
+      }
+    };
+  }
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.writeFileSync(file(), JSON.stringify(out, null, 2), { mode: 0o600 });
+}
+function isConnected(a) { return !!(a && (a.secrets.accessToken || a.externalId) && a.connectedAt); }
+
+// Estado público para la interfaz: nunca incluye tokens ni credenciales.
+function publicState() {
+  const all = readAll();
+  const out = {};
+  for (const [id, meta] of Object.entries(PLATFORMS)) {
+    const a = all[id];
+    out[id] = {
+      id, name: meta.name, note: meta.note,
+      needs: meta.needs, optional: meta.optional || [],
+      credLabels: Object.fromEntries([...meta.needs, ...(meta.optional || [])].map(k => [k, CRED_LABEL[k]])),
+      hasCredentials: meta.needs.every(k => !!a.secrets[k]),
+      hasOptional: Object.fromEntries((meta.optional || []).map(k => [k, !!a.secrets[k]])),
+      connected: isConnected(a),
+      accountName: a.accountName, avatar: a.avatar,
+      gamesCount: a.games.length,
+      achievements: a.achievements,
+      lastSync: a.lastSync, syncError: a.syncError
+    };
+  }
+  return out;
+}
+function accountGames() {
+  const all = readAll();
+  return Object.values(all).flatMap(a => (isConnected(a) ? a.games : []));
+}
+
+async function fetchJson(url, options = {}, timeout = 20000) {
+  const res = await fetch(url, { ...options, signal: AbortSignal.timeout(timeout) });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    const msg = data?.error_description || data?.errorMessage || data?.message || `HTTP ${res.status}`;
+    throw new Error(String(msg).slice(0, 200));
+  }
+  return data;
+}
+const form = obj => new URLSearchParams(obj).toString();
+
+// Ventana de sesión oficial: se cierra sola al llegar a la URL de regreso.
+function loginWindow(parent, url, title, onNavigate) {
+  return new Promise((resolve, reject) => {
+    const w = new BrowserWindow({
+      parent, width: 980, height: 720, backgroundColor: '#0b0c10', autoHideMenuBar: true,
+      title, fullscreen: !!(parent && parent.isFullScreen()),
+      webPreferences: { partition: 'persist:accounts', contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
+    w.setMenuBarVisibility(false);
+    let done = false;
+    const finish = (fn, value) => { if (!done) { done = true; try { w.close(); } catch {} fn(value); } };
+    const check = async target => {
+      try {
+        const result = await onNavigate(target, w);
+        if (result !== undefined) finish(resolve, result);
+      } catch (err) { finish(reject, err); }
+    };
+    w.webContents.on('will-navigate', (e, target) => { if (onNavigate.isReturn?.(target)) { e.preventDefault(); check(target); } });
+    w.webContents.on('will-redirect', (e, target) => { if (onNavigate.isReturn?.(target)) { e.preventDefault(); check(target); } });
+    w.webContents.on('did-navigate', (_e, target) => check(target));
+    w.webContents.on('did-finish-load', () => check(w.webContents.getURL()));
+    w.on('closed', () => { if (!done) { done = true; reject(new Error('Se cerró la ventana de sesión sin conectar.')); } });
+    w.loadURL(url);
+  });
+}
+
+// ---------- Steam (OpenID oficial, sin contraseña) ----------
+async function connectSteam(parent, a) {
+  const realm = 'http://localhost';
+  const returnTo = 'http://localhost/ps5launcher/steam';
+  const params = new URLSearchParams({
+    'openid.ns': 'http://specs.openid.net/auth/2.0',
+    'openid.mode': 'checkid_setup',
+    'openid.return_to': returnTo,
+    'openid.realm': realm,
+    'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
+    'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select'
+  });
+  const onNav = async target => {
+    const u = new URL(target);
+    if (!target.startsWith(returnTo)) return undefined;
+    const claimed = u.searchParams.get('openid.claimed_id') || '';
+    const steamId = (claimed.match(/\/openid\/id\/(\d{17})$/) || [])[1];
+    if (!steamId) throw new Error('Steam no devolvió tu cuenta. Inténtalo de nuevo.');
+    // Verificación oficial: Steam confirma que la respuesta es suya.
+    const verify = new URLSearchParams(u.searchParams);
+    verify.set('openid.mode', 'check_authentication');
+    const res = await fetch('https://steamcommunity.com/openid/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: verify.toString(), signal: AbortSignal.timeout(20000)
+    });
+    const body = await res.text();
+    if (!/is_valid\s*:\s*true/.test(body)) throw new Error('Steam no validó la sesión. Inténtalo de nuevo.');
+    return steamId;
+  };
+  onNav.isReturn = t => t.startsWith(returnTo);
+  a.externalId = await loginWindow(parent, 'https://steamcommunity.com/openid/login?' + params, 'Iniciar sesión en Steam', onNav);
+  a.secrets.accessToken = ''; // Steam no da token: queda solo tu SteamID.
+}
+async function syncSteam(a) {
+  const steamId = a.externalId;
+  const apiKey = a.secrets.apiKey;
+  let games = [];
+  if (apiKey) {
+    const data = await fetchJson('https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?' + form({
+      key: apiKey, steamid: steamId, include_appinfo: '1', include_played_free_games: '1', format: 'json'
+    }));
+    games = (data.response?.games || []).map(g => steamGame(g.appid, g.name, g.playtime_forever));
+    const summary = await fetchJson('https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?' + form({
+      key: apiKey, steamids: steamId, format: 'json'
+    })).catch(() => null);
+    const player = summary?.response?.players?.[0];
+    if (player) { a.accountName = player.personaname || a.accountName; a.avatar = player.avatarfull || a.avatar; }
+  } else {
+    // Sin API key: perfil público. Si es privado, Steam no entrega la lista.
+    const res = await fetch(`https://steamcommunity.com/profiles/${steamId}/games/?tab=all`, {
+      headers: { 'Accept-Language': 'es' }, signal: AbortSignal.timeout(20000)
+    });
+    const html = await res.text();
+    const match = html.match(/var rgGames = (\[.*?\]);/s);
+    if (!match) throw new Error('Tu perfil de Steam parece privado. Hazlo público o pega tu API key de Steam en Credenciales.');
+    games = JSON.parse(match[1]).map(g => steamGame(g.appid, g.name, Math.round((g.hours_forever || 0) * 60)));
+    const name = html.match(/<title>([^<]+?) ::/)?.[1];
+    if (name) a.accountName = name.trim();
+  }
+  a.games = games.filter(g => g.title);
+  a.achievements = await steamAchievements(a).catch(() => a.achievements);
+}
+function steamGame(appid, title, playtimeMinutes) {
+  const id = String(appid);
+  return {
+    id: 'steam-' + id, externalId: id, store: 'steam', title: String(title || ''),
+    installed: false, fromAccount: true,
+    cover: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`,
+    hero: `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_hero.jpg`,
+    uri: `steam://rungameid/${id}`, installUri: `steam://install/${id}`,
+    playtimeMinutes: Number(playtimeMinutes) || 0
+  };
+}
+async function steamAchievements(a) {
+  // Logros del juego más jugado: conteo real, sin inventar totales de cuenta.
+  const top = [...a.games].sort((x, y) => y.playtimeMinutes - x.playtimeMinutes)[0];
+  if (!top) return null;
+  if (a.secrets.apiKey) {
+    const data = await fetchJson('https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v0001/?' + form({
+      key: a.secrets.apiKey, steamid: a.externalId, appid: top.externalId, format: 'json'
+    }));
+    const list = data.playerstats?.achievements || [];
+    if (!list.length) return null;
+    const unlocked = list.filter(x => x.achieved).length;
+    top.achievements = { unlocked, total: list.length };
+    return { unlocked, total: list.length, game: top.title };
+  }
+  const res = await fetch(`https://steamcommunity.com/profiles/${a.externalId}/stats/${top.externalId}/?xml=1`, {
+    signal: AbortSignal.timeout(20000)
+  });
+  const xml = await res.text();
+  const total = (xml.match(/<achievement /g) || []).length;
+  const unlocked = (xml.match(/<achievement closed="1"/g) || []).length;
+  if (!total) return null;
+  top.achievements = { unlocked, total };
+  return { unlocked, total, game: top.title };
+}
+
+// ---------- Epic Games (OAuth oficial con credenciales del dueño) ----------
+async function epicToken(a, body) {
+  const basic = Buffer.from(`${a.secrets.clientId}:${a.secrets.clientSecret}`).toString('base64');
+  const data = await fetchJson('https://account-public-service-prod.ol.epicgames.com/account/api/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + basic },
+    body: form(body)
+  });
+  a.secrets.accessToken = data.access_token || '';
+  a.secrets.refreshToken = data.refresh_token || a.secrets.refreshToken;
+  a.externalId = data.account_id || a.externalId;
+  a.accountName = data.displayName || a.accountName;
+  a.tokenExpiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+  return data;
+}
+async function connectEpic(parent, a) {
+  const redirect = 'https://www.epicgames.com/id/api/redirect?' + form({ clientId: a.secrets.clientId, responseType: 'code' });
+  const url = 'https://www.epicgames.com/id/login?' + form({ redirectUrl: redirect });
+  const onNav = async (target, w) => {
+    if (!target.startsWith('https://www.epicgames.com/id/api/redirect')) return undefined;
+    const text = await w.webContents.executeJavaScript('document.body ? document.body.innerText : ""').catch(() => '');
+    let code = '';
+    try { code = JSON.parse(text).authorizationCode || ''; } catch {}
+    if (!code) code = (String(text).match(/"authorizationCode"\s*:\s*"([^"]+)"/) || [])[1] || '';
+    if (!code) throw new Error('Epic no devolvió el código de sesión. Revisa tu Client ID e inténtalo de nuevo.');
+    return code;
+  };
+  const code = await loginWindow(parent, url, 'Iniciar sesión en Epic Games', onNav);
+  await epicToken(a, { grant_type: 'authorization_code', code, token_type: 'eg1' });
+}
+async function syncEpic(a) {
+  if (a.tokenExpiresAt && Date.now() > a.tokenExpiresAt - 60000 && a.secrets.refreshToken)
+    await epicToken(a, { grant_type: 'refresh_token', refresh_token: a.secrets.refreshToken, token_type: 'eg1' });
+  const headers = { Authorization: 'Bearer ' + a.secrets.accessToken };
+  const games = [];
+  let cursor = '';
+  for (let page = 0; page < 10; page++) {
+    const data = await fetchJson('https://library-service.live.use1a.on.epicgames.com/library/api/public/items?' + form({
+      includeMetadata: 'true', platform: 'Windows', ...(cursor ? { cursor } : {})
+    }), { headers });
+    for (const r of data.records || []) {
+      const meta = r.metadata || {};
+      const title = meta.title || r.appName;
+      if (!title || r.sandboxType === 'PRIVATE') continue;
+      const images = meta.keyImages || [];
+      const wide = images.find(i => /wide|landscape/i.test(i.type || ''))?.url || images[0]?.url || '';
+      const tall = images.find(i => /tall|portrait/i.test(i.type || ''))?.url || wide;
+      const appName = r.appName || '';
+      games.push({
+        id: 'epic-' + appName, externalId: appName, store: 'epic', title,
+        installed: false, fromAccount: true, cover: tall, hero: wide,
+        uri: `com.epicgames.launcher://apps/${encodeURIComponent(r.namespace || '')}%3A${encodeURIComponent(r.catalogItemId || '')}%3A${encodeURIComponent(appName)}?action=launch&silent=true`,
+        installUri: `com.epicgames.launcher://apps/${encodeURIComponent(r.namespace || '')}%3A${encodeURIComponent(r.catalogItemId || '')}%3A${encodeURIComponent(appName)}?action=install&silent=true`
+      });
+    }
+    cursor = data.responseMetadata?.nextCursor || '';
+    if (!cursor) break;
+  }
+  // Sin duplicados (DLC y ediciones comparten appName a veces).
+  a.games = [...new Map(games.map(g => [g.id, g])).values()];
+  // Logros de Epic viven en EOS y piden otro token: no se inventan.
+  a.achievements = null;
+}
+
+// ---------- GOG (OAuth oficial con credenciales del dueño) ----------
+const GOG_REDIRECT = 'https://embed.gog.com/on_login_success?origin=client';
+async function gogToken(a, body) {
+  const data = await fetchJson('https://auth.gog.com/token?' + form({
+    client_id: a.secrets.clientId, client_secret: a.secrets.clientSecret, ...body
+  }));
+  a.secrets.accessToken = data.access_token || '';
+  a.secrets.refreshToken = data.refresh_token || a.secrets.refreshToken;
+  a.externalId = String(data.user_id || a.externalId || '');
+  a.tokenExpiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+  return data;
+}
+async function connectGog(parent, a) {
+  const url = 'https://auth.gog.com/auth?' + form({
+    client_id: a.secrets.clientId, redirect_uri: GOG_REDIRECT, response_type: 'code', layout: 'client2'
+  });
+  const onNav = async target => {
+    if (!target.startsWith('https://embed.gog.com/on_login_success')) return undefined;
+    const code = new URL(target).searchParams.get('code');
+    if (!code) throw new Error('GOG no devolvió el código de sesión. Revisa tu Client ID e inténtalo de nuevo.');
+    return code;
+  };
+  onNav.isReturn = t => t.startsWith('https://embed.gog.com/on_login_success');
+  const code = await loginWindow(parent, url, 'Iniciar sesión en GOG', onNav);
+  await gogToken(a, { grant_type: 'authorization_code', code, redirect_uri: GOG_REDIRECT });
+}
+async function syncGog(a) {
+  if (a.tokenExpiresAt && Date.now() > a.tokenExpiresAt - 60000 && a.secrets.refreshToken)
+    await gogToken(a, { grant_type: 'refresh_token', refresh_token: a.secrets.refreshToken });
+  const headers = { Authorization: 'Bearer ' + a.secrets.accessToken };
+  const user = await fetchJson('https://embed.gog.com/userData.json', { headers }).catch(() => null);
+  if (user?.username) a.accountName = user.username;
+  if (user?.userId) a.externalId = String(user.userId);
+  const owned = await fetchJson('https://embed.gog.com/user/data/games', { headers });
+  const ids = (owned.owned || []).map(String);
+  const games = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const products = await fetchJson('https://api.gog.com/products?ids=' + chunk.join(',')).catch(() => []);
+    for (const p of Array.isArray(products) ? products : []) {
+      if (!p.title) continue;
+      const img = p.images?.logo2x || p.images?.logo || '';
+      games.push({
+        id: 'gog-' + p.id, externalId: String(p.id), store: 'gog', title: p.title,
+        installed: false, fromAccount: true,
+        cover: img ? (img.startsWith('http') ? img : 'https:' + img) : '',
+        hero: p.images?.background ? 'https:' + p.images.background.replace(/^https?:/, '') : '',
+        uri: `goggalaxy://openGameView/${p.id}`,
+        installUri: `goggalaxy://openGameView/${p.id}`
+      });
+    }
+  }
+  a.games = games;
+  a.achievements = await gogAchievements(a, headers).catch(() => null);
+}
+async function gogAchievements(a, headers) {
+  const first = a.games[0];
+  if (!first || !a.externalId) return null;
+  const data = await fetchJson(
+    `https://gameplay.gog.com/clients/${encodeURIComponent(first.externalId)}/users/${encodeURIComponent(a.externalId)}/achievements`,
+    { headers });
+  const list = data.items || data.achievements || [];
+  if (!list.length) return null;
+  const unlocked = list.filter(x => x.date_unlocked || x.unlocked).length;
+  first.achievements = { unlocked, total: list.length };
+  return { unlocked, total: list.length, game: first.title };
+}
+
+// ---------- Xbox (Microsoft OAuth + XSTS; biblioteca y logros) ----------
+const XBOX_REDIRECT = 'http://localhost';
+async function xboxToken(a, body) {
+  const data = await fetchJson('https://login.live.com/oauth20_token.srf', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form({ client_id: a.secrets.clientId, redirect_uri: XBOX_REDIRECT, ...body })
+  });
+  a.secrets.accessToken = data.access_token || '';
+  a.secrets.refreshToken = data.refresh_token || a.secrets.refreshToken;
+  a.tokenExpiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+  return data;
+}
+async function connectXbox(parent, a) {
+  const url = 'https://login.live.com/oauth20_authorize.srf?' + form({
+    client_id: a.secrets.clientId, response_type: 'code', redirect_uri: XBOX_REDIRECT,
+    scope: 'Xboxlive.signin Xboxlive.offline_access'
+  });
+  const onNav = async target => {
+    if (!target.startsWith(XBOX_REDIRECT)) return undefined;
+    const u = new URL(target);
+    const code = u.searchParams.get('code');
+    if (!code) throw new Error('Microsoft no devolvió el código de sesión. Revisa el Client ID y el redirect http://localhost de tu app.');
+    return code;
+  };
+  onNav.isReturn = t => t.startsWith(XBOX_REDIRECT + '/') || t.startsWith(XBOX_REDIRECT + '?');
+  const code = await loginWindow(parent, url, 'Iniciar sesión en Xbox', onNav);
+  await xboxToken(a, { grant_type: 'authorization_code', code });
+}
+async function xboxAuth(a) {
+  if (a.tokenExpiresAt && Date.now() > a.tokenExpiresAt - 60000 && a.secrets.refreshToken)
+    await xboxToken(a, { grant_type: 'refresh_token', refresh_token: a.secrets.refreshToken });
+  const user = await fetchJson('https://user.auth.xboxlive.com/user/authenticate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xbl-contract-version': '1' },
+    body: JSON.stringify({
+      Properties: { AuthMethod: 'RPS', SiteName: 'user.auth.xboxlive.com', RpsTicket: 'd=' + a.secrets.accessToken },
+      RelyingParty: 'http://auth.xboxlive.com', TokenType: 'JWT'
+    })
+  });
+  const xsts = await fetchJson('https://xsts.auth.xboxlive.com/xsts/authorize', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-xbl-contract-version': '1' },
+    body: JSON.stringify({
+      Properties: { SandboxId: 'RETAIL', UserTokens: [user.Token] },
+      RelyingParty: 'http://xboxlive.com', TokenType: 'JWT'
+    })
+  });
+  const claim = xsts.DisplayClaims?.xui?.[0] || {};
+  a.externalId = claim.xid || a.externalId;
+  a.accountName = claim.gtg || a.accountName;
+  return { Authorization: `XBL3.0 x=${claim.uhs};${xsts.Token}`, 'x-xbl-contract-version': '2' };
+}
+async function syncXbox(a) {
+  const headers = await xboxAuth(a);
+  const history = await fetchJson(
+    `https://titlehub.xboxlive.com/users/xuid(${encodeURIComponent(a.externalId)})/titles/titlehistory/decoration/image,detail`,
+    { headers });
+  a.games = (history.titles || [])
+    .filter(t => t.name && t.type !== 'App')
+    .map(t => ({
+      id: 'xbox-' + t.titleId, externalId: String(t.titleId), store: 'xbox', title: t.name,
+      installed: false, fromAccount: true,
+      cover: t.displayImage || '', hero: t.detail?.backgroundImage || t.displayImage || '',
+      // Xbox no permite descargar desde fuera: se abre su tienda oficial.
+      installUri: 'ms-windows-store://search/?query=' + encodeURIComponent(t.name),
+      lastPlayed: t.titleHistory?.lastTimePlayed ? Date.parse(t.titleHistory.lastTimePlayed) || 0 : 0,
+      achievements: t.achievement ? {
+        unlocked: t.achievement.currentAchievements || 0,
+        total: t.achievement.totalAchievements || 0,
+        gamerscore: t.achievement.currentGamerscore || 0,
+        totalGamerscore: t.achievement.totalGamerscore || 0
+      } : null
+    }));
+  const withAch = a.games.filter(g => g.achievements?.total);
+  a.achievements = withAch.length ? {
+    unlocked: withAch.reduce((s, g) => s + g.achievements.unlocked, 0),
+    total: withAch.reduce((s, g) => s + g.achievements.total, 0),
+    gamerscore: withAch.reduce((s, g) => s + (g.achievements.gamerscore || 0), 0)
+  } : null;
+}
+
+const CONNECT = { steam: connectSteam, epic: connectEpic, gog: connectGog, xbox: connectXbox };
+const SYNC = { steam: syncSteam, epic: syncEpic, gog: syncGog, xbox: syncXbox };
+
+async function syncPlatform(id) {
+  const a = readAll()[id];
+  if (!isConnected(a)) return { ok: false, error: PLATFORMS[id].name + ' no está conectado.' };
+  try {
+    await SYNC[id](a);
+    a.lastSync = Date.now();
+    a.syncError = '';
+    saveAll();
+    return { ok: true, state: publicState() };
+  } catch (err) {
+    a.syncError = err.message || 'No se pudo sincronizar.';
+    saveAll();
+    return { ok: false, error: a.syncError, state: publicState() };
+  }
+}
+
+function register(ipcMain, { userData, getParent, onLibraryChanged }) {
+  userDataDir = userData;
+  ipcMain.handle('accounts:get', () => publicState());
+  ipcMain.handle('accounts:save-credentials', (_e, id, creds) => {
+    if (!PLATFORMS[id]) return { ok: false, error: 'Plataforma no válida.' };
+    const a = readAll()[id];
+    for (const key of [...PLATFORMS[id].needs, ...(PLATFORMS[id].optional || [])]) {
+      if (creds && typeof creds[key] === 'string') a.secrets[key] = creds[key].trim();
+    }
+    saveAll();
+    return { ok: true, state: publicState() };
+  });
+  ipcMain.handle('accounts:connect', async (e, id) => {
+    if (!PLATFORMS[id]) return { ok: false, error: 'Plataforma no válida.' };
+    const a = readAll()[id];
+    const missing = PLATFORMS[id].needs.filter(k => !a.secrets[k]);
+    if (missing.length)
+      return { ok: false, needsCredentials: true, error: `Primero pega ${missing.map(k => CRED_LABEL[k]).join(' y ')} en Credenciales.` };
+    try {
+      await CONNECT[id](getParent(e), a);
+      a.connectedAt = Date.now();
+      saveAll();
+      const synced = await syncPlatform(id);
+      onLibraryChanged?.();
+      return synced.ok ? { ok: true, state: publicState() }
+        : { ok: true, warning: 'Conectado, pero la biblioteca no bajó: ' + synced.error, state: publicState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'No se pudo conectar.' };
+    }
+  });
+  ipcMain.handle('accounts:sync', async (_e, id) => {
+    if (!PLATFORMS[id]) return { ok: false, error: 'Plataforma no válida.' };
+    const r = await syncPlatform(id);
+    if (r.ok) onLibraryChanged?.();
+    return r;
+  });
+  ipcMain.handle('accounts:disconnect', (_e, id) => {
+    if (!PLATFORMS[id]) return { ok: false, error: 'Plataforma no válida.' };
+    const a = readAll()[id];
+    // Se borra el acceso y su biblioteca; las credenciales de app se quedan
+    // para reconectar sin volver a pegarlas. Lo local no se toca.
+    a.secrets.accessToken = ''; a.secrets.refreshToken = '';
+    a.externalId = ''; a.accountName = ''; a.avatar = '';
+    a.connectedAt = 0; a.lastSync = 0; a.syncError = '';
+    a.achievements = null; a.games = []; a.tokenExpiresAt = 0;
+    saveAll();
+    onLibraryChanged?.();
+    return { ok: true, state: publicState() };
+  });
+}
+
+module.exports = { register, accountGames, publicState, PLATFORMS };

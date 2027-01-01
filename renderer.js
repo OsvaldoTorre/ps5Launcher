@@ -25,11 +25,12 @@
     $('#profile-avatar-big').src = profile.avatar;
   }
   all.forEach(g => { g.colors = g.colors && g.colors.length >= 2 ? g.colors : ['#2b5bff', '#7a1fa2', '#0b1020']; });
-  const STORE_NAME = { steam: 'Steam', epic: 'Epic Games', gog: 'GOG', local: 'Local', all: 'Explorador' };
+  const STORE_NAME = { steam: 'Steam', epic: 'Epic Games', gog: 'GOG', xbox: 'Xbox', local: 'Local', all: 'Explorador' };
   const STORES = [
     { id: 'steam', name: 'Steam', glyph: 'S', desc: 'Abrir la tienda de Steam' },
     { id: 'epic', name: 'Epic Games', glyph: 'E', desc: 'Abrir la tienda de Epic Games' },
-    { id: 'gog', name: 'GOG', glyph: 'G', desc: 'Abrir la tienda de GOG' }
+    { id: 'gog', name: 'GOG', glyph: 'G', desc: 'Abrir la tienda de GOG' },
+    { id: 'xbox', name: 'Xbox', glyph: 'X', desc: 'Abrir la tienda de Xbox' }
   ];
   const isInstalled = g => g.installed !== false;
   // Inicio: solo instalados, los jugados más recientemente primero
@@ -55,7 +56,7 @@
   let settingsCat = 0, settingsRow = 0, settingsZone = 'cats', osInfo = null;
   let launcherSounds = localStorage.getItem('launcherSounds') !== 'off';
   const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Tienda'];
-  const STABS = ['owned', 'installed', 'steam', 'epic', 'gog'];
+  const STABS = ['owned', 'installed', 'steam', 'epic', 'gog', 'xbox'];
   const EXPLORE_FILTERS = ['all', 'steam', 'epic', 'gog'];
   const PREVIEW_LIMIT = 5;
   const layers = [...document.querySelectorAll('.layer')];
@@ -308,7 +309,10 @@
     main.classList.toggle('long', (g.title || '').length > 22);
     $('#gl-meta').textContent = (isWelcome || isExplore || isLib || isStore)
       ? (g.tagline || '')
-      : [STORE_NAME[g.store] || 'Local', isInstalled(g) ? 'Instalado' : 'No instalado', g.tagline]
+      : [STORE_NAME[g.store] || 'Local', isInstalled(g) ? 'Instalado' : 'No instalado',
+          g.achievements?.total ? `Logros ${g.achievements.unlocked}/${g.achievements.total}` : '',
+          g.playtimeMinutes ? `${Math.round(g.playtimeMinutes / 60)} h jugadas` : '',
+          g.tagline]
           .filter(Boolean).join(' · ');
     renderActivities(isWelcome || isExplore || isLib || isStore ? null : g);
     renderProgressCard(isWelcome || isExplore || isLib || isStore ? null : g);
@@ -493,7 +497,17 @@
   }
 
   async function launchGame(g) {
-    if (!isInstalled(g)) return toast('Este juego no está instalado. Instálalo desde su tienda.');
+    if (!g) return;
+    if (!isInstalled(g)) {
+      // No instalado pero en tu biblioteca: se abre la tienda oficial para
+      // descargarlo ahí. Xbox no da descarga directa: abre su tienda.
+      toast(g.store === 'xbox'
+        ? `Abriendo la tienda de Xbox para ${g.title}…`
+        : `Abriendo ${STORE_NAME[g.store] || 'la tienda'} para descargar ${g.title}…`);
+      const d = await window.api.downloadGame(g.id);
+      if (!d.ok) toast(d.error);
+      return;
+    }
     toast(`Iniciando ${g.title}…`);
     const r = await window.api.launch(g.id);
     if (!r.ok) toast(r.error);
@@ -1107,7 +1121,8 @@
     installed: ['Instalado', 'Listos para jugar en esta PC'],
     steam: ['Steam', 'Tu colección de Steam'],
     epic: ['Epic Games', 'Tu colección de Epic Games'],
-    gog: ['GOG', 'Tu colección de GOG']
+    gog: ['GOG', 'Tu colección de GOG'],
+    xbox: ['Xbox', 'Tu colección de Xbox · biblioteca y logros']
   };
   function buildGrid() {
     buildList();
@@ -1476,6 +1491,7 @@
     }
     $('#profile').hidden = true;
     $('#gameform').hidden = true;
+    $('#credentials').hidden = true;
     $('#confirm').hidden = true;
     $('#search').hidden = true;
     $('#settings').hidden = true;
@@ -1636,6 +1652,7 @@
   // ---------- Ajustes del sistema operativo (shell, como PS5) ----------
   const SETTINGS_CATS = [
     { id: 'accessibility', name: 'Accesibilidad', glyph: '◐', note: 'Movimiento, sonidos y comodidad al usar el launcher.' },
+    { id: 'accounts', name: 'Usuarios y cuentas', glyph: '☺', note: 'Conecta Steam, Epic Games, GOG y Xbox. La sesión es en su página oficial; el launcher nunca guarda tu contraseña, solo el acceso en esta PC.' },
     { id: 'network', name: 'Red', glyph: '◉', note: 'Estado de conexión y ajustes de red del sistema.' },
     { id: 'screen', name: 'Pantalla y video', glyph: '▣', note: 'Pantalla completa del launcher y ajustes de pantalla del sistema.' },
     { id: 'sound', name: 'Sonido', glyph: '♫', note: 'Volumen del sistema y sonidos del launcher.' },
@@ -1667,6 +1684,146 @@
     $('#confirm').hidden = false;
     setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
   }
+  // ---------- Usuarios y cuentas (Steam, Epic, GOG, Xbox) ----------
+  let accountsState = null;
+  let accountsBusy = '';
+  async function refreshAccounts() {
+    try { accountsState = await window.api.getAccounts(); } catch { accountsState = null; }
+  }
+  function reloadToAccounts(msg) {
+    // Como al reescanear: se recarga para reconstruir fila y biblioteca,
+    // volviendo a Ajustes → Usuarios y cuentas (el boot no se repite).
+    sessionStorage.setItem('openAccounts', '1');
+    if (msg) sessionStorage.setItem('accountsToast', msg);
+    location.reload();
+  }
+  function accountStatusText(a) {
+    if (!a.connected) return a.note;
+    const bits = [];
+    if (a.accountName) bits.push('Cuenta: ' + a.accountName);
+    bits.push(a.gamesCount + (a.gamesCount === 1 ? ' juego en tu biblioteca' : ' juegos en tu biblioteca'));
+    if (a.achievements?.total) bits.push(`logros ${a.achievements.unlocked}/${a.achievements.total}` +
+      (a.achievements.game ? ' en ' + a.achievements.game : '') +
+      (a.achievements.gamerscore ? ` · ${a.achievements.gamerscore} G` : ''));
+    if (a.lastSync) bits.push('sincronizado ' + new Date(a.lastSync).toLocaleDateString('es-MX'));
+    if (a.syncError) bits.push('último error: ' + a.syncError);
+    return bits.join(' · ');
+  }
+  async function connectAccount(a) {
+    if (accountsBusy) return;
+    if (!a.hasCredentials) { openCredentials(a); return; }
+    accountsBusy = a.id; paintSettings();
+    toast(`Abriendo la sesión oficial de ${a.name}…`);
+    const r = await window.api.connectAccount(a.id);
+    accountsBusy = '';
+    if (!r.ok) {
+      if (r.needsCredentials) { openCredentials(a); return; }
+      toast(r.error || 'No se pudo conectar.');
+      await refreshAccounts(); paintSettings();
+      return;
+    }
+    reloadToAccounts(r.warning || `${a.name} conectado. Tu biblioteca ya está en el launcher.`);
+  }
+  async function syncAccount(a) {
+    if (accountsBusy) return;
+    accountsBusy = a.id; paintSettings();
+    toast(`Sincronizando ${a.name}…`);
+    const r = await window.api.syncAccount(a.id);
+    accountsBusy = '';
+    if (!r.ok) { toast(r.error || 'No se pudo sincronizar.'); await refreshAccounts(); paintSettings(); return; }
+    reloadToAccounts(`${a.name} sincronizado.`);
+  }
+  function confirmDisconnect(a) {
+    $('#confirm-title').textContent = `¿Desconectar ${a.name}?`;
+    $('#confirm-text').textContent = 'Se borra el acceso guardado y su biblioteca del launcher. Tus juegos instalados, portadas locales y trofeos locales no se tocan.';
+    $('#confirm-ok').textContent = 'Desconectar';
+    confirmReturn = () => { overlay = 'settings'; paintSettings(); };
+    confirmAction = async () => {
+      confirmReturn = null;
+      const r = await window.api.disconnectAccount(a.id);
+      if (!r.ok) { toast(r.error || 'No se pudo desconectar.'); overlay = 'settings'; paintSettings(); return; }
+      reloadToAccounts(`${a.name} desconectado.`);
+    };
+    $('#confirm').hidden = false;
+    setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
+  }
+  let credentialsFor = null;
+  function openCredentials(a) {
+    credentialsFor = a;
+    $('#credentials-title').textContent = 'Credenciales de ' + a.name;
+    $('#credentials-note').textContent = a.note +
+      ' Se guardan cifradas en esta PC y nunca salen de aquí.';
+    $('#credentials-error').textContent = '';
+    const box = $('#credentials-fields');
+    box.replaceChildren();
+    const inputs = [];
+    for (const key of [...a.needs, ...a.optional]) {
+      const label = el('label', '', a.credLabels[key]);
+      const input = document.createElement('input');
+      input.type = key === 'clientId' ? 'text' : 'password';
+      input.autocomplete = 'off';
+      input.dataset.key = key;
+      const saved = a.needs.includes(key) ? a.hasCredentials : a.hasOptional?.[key];
+      input.placeholder = saved ? 'Ya guardado: pega otro para cambiarlo' : 'Pega aquí tu ' + a.credLabels[key];
+      label.append(input);
+      box.append(label);
+      inputs.push(input);
+    }
+    $('#credentials').hidden = false;
+    setOverlay('credentials', [...inputs, $('#credentials-cancel'), $('#credentials-save')]);
+    inputs[0]?.focus();
+  }
+  function closeCredentials() {
+    $('#credentials').hidden = true;
+    credentialsFor = null;
+    overlay = 'settings';
+    overlayFocus = [];
+    paintSettings();
+  }
+  $('#credentials-cancel').addEventListener('click', () => { playSystemSound('back'); closeCredentials(); });
+  $('#credentials-save').addEventListener('click', async () => {
+    if (!credentialsFor) return;
+    const creds = {};
+    document.querySelectorAll('#credentials-fields input').forEach(input => {
+      if (input.value.trim()) creds[input.dataset.key] = input.value.trim();
+    });
+    const missing = credentialsFor.needs.filter(k => !creds[k] && !credentialsFor.hasCredentials);
+    if (missing.length) {
+      $('#credentials-error').textContent = 'Falta pegar: ' + missing.map(k => credentialsFor.credLabels[k]).join(' y ') + '.';
+      return;
+    }
+    const r = await window.api.saveCredentials(credentialsFor.id, creds);
+    if (!r.ok) { $('#credentials-error').textContent = r.error || 'No se pudo guardar.'; return; }
+    const a = r.state[credentialsFor.id];
+    closeCredentials();
+    await refreshAccounts();
+    paintSettings();
+    toast('Credenciales guardadas en esta PC.');
+    if (a && !a.connected && a.hasCredentials) connectAccount(a);
+  });
+  function accountRows(row) {
+    if (!accountsState) return [row('Cuentas', 'Cargando tus cuentas…', '…', async () => { await refreshAccounts(); paintSettings(); })];
+    const rows = [];
+    for (const a of Object.values(accountsState)) {
+      const busy = accountsBusy === a.id;
+      rows.push(row(a.name, accountStatusText(a),
+        busy ? '…' : a.connected ? 'Sincronizar' : 'Conectar',
+        () => (a.connected ? syncAccount(a) : connectAccount(a))));
+      if (a.needs.length || a.optional.length) {
+        const saved = a.needs.length ? a.hasCredentials : Object.values(a.hasOptional || {}).some(Boolean);
+        rows.push(row('Credenciales de ' + a.name,
+          a.needs.length
+            ? (saved ? 'Guardadas cifradas en esta PC.' : 'Faltan: ' + a.needs.map(k => a.credLabels[k]).join(' y ') + '.')
+            : (saved ? 'API key guardada cifrada en esta PC.' : 'Opcional: sin ella se usa tu perfil público.'),
+          saved ? 'Cambiar' : 'Pegar', () => openCredentials(a)));
+      }
+      if (a.connected)
+        rows.push(row('Desconectar ' + a.name, 'Borra el acceso y su biblioteca del launcher. Lo local no se toca.', '›',
+          () => confirmDisconnect(a), true));
+    }
+    rows.push(row('Tu biblioteca local', 'Portadas, trofeos locales y juegos agregados a mano siguen igual, conectes o no tus cuentas.', '⌂', null));
+    return rows;
+  }
   function settingsRows() {
     const info = osInfo || {};
     const disp = (info.displays || []).find(d => d.primary) || (info.displays || [])[0];
@@ -1674,6 +1831,7 @@
     const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
     const row = (title, sub, value, action, danger) => ({ title, sub, value, action, danger });
     switch (SETTINGS_CATS[settingsCat].id) {
+      case 'accounts': return accountRows(row);
       case 'screen': return [
         row('Pantalla completa', 'El launcher ocupa toda la pantalla, como consola.', window.__fsState || '—', async () => {
           window.__fsState = await window.api.toggleFullscreen() ? 'Activada' : 'Desactivada';
@@ -1844,7 +2002,7 @@
     settingsRow = 0;
     if (catId) settingsCat = Math.max(0, SETTINGS_CATS.findIndex(c => c.id === catId));
     paintSettings();
-    await refreshOsInfo();
+    await Promise.all([refreshOsInfo(), refreshAccounts()]);
     if (overlay === 'settings') paintSettings();
   }
   $('#settings-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
@@ -2203,7 +2361,14 @@
     zone = 'library';
   }
   render();
-  if (reopenLibrary) {
+  const reopenAccounts = sessionStorage.getItem('openAccounts') === '1';
+  const accountsToast = sessionStorage.getItem('accountsToast');
+  sessionStorage.removeItem('openAccounts');
+  sessionStorage.removeItem('accountsToast');
+  if (reopenAccounts) {
+    openSettings('accounts');
+    if (accountsToast) toast(accountsToast);
+  } else if (reopenLibrary) {
     if (reopenInline) enterInlineLibrary();
     else openLibrary();
     toast(`Biblioteca actualizada: ${games.length} instalados.`);
