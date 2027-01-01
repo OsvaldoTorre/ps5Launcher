@@ -195,7 +195,7 @@
        linear-gradient(160deg, ${g.colors[2] || '#0b1020'}, #05070b)`;
   const makeCover = g => { const c = el('div', 'cover'); c.style.background = coverBg(g); if (!g.cover) c.append(el('span', '', g.title)); return c; };
 
-  // Nombre bajo el icono seleccionado, tras la etiqueta de plataforma, como en PS5.
+  // Nombre al lateral derecho del seleccionado, bajo los iconos no seleccionados, tras la etiqueta.
   const makeName = (title, tag) => {
     const n = el('div', tag ? 'name with-tag' : 'name');
     if (tag) n.append(el('span', 'tag', tag));
@@ -260,7 +260,7 @@
       button.classList.toggle('controller-focus', focused);
       button.classList.toggle('media-focus', tab === 'media' && focused);
     });
-    // Como en PS5: el nombre va debajo del icono grande (ver .tile .name
+    // Como en PS5: el nombre va a la derecha del icono grande, bajo los demás (ver .tile .name
     // en styles.css) y la fila de iconos queda alineada arriba, sin empujes.
     tiles.forEach((t, i) => t.classList.toggle('sel', i === sel));
     document.querySelectorAll('.activity').forEach((c, i) =>
@@ -367,7 +367,7 @@
       button.classList.toggle('controller-focus', zone === 'header' && i === mainTabIdx));
     topActions.forEach((button, i) =>
       button.classList.toggle('controller-focus', zone === 'header' && mainTabIdx === i + 2));
-    // Igual que en Games: nombre debajo del icono, fila sin empujes.
+    // Igual que en Games: nombre a la derecha del seleccionado, bajo los demás iconos.
     mediaTiles.forEach((t, i) => t.classList.toggle('sel', i === mediaIdx));
     mediaRow.style.transform = `translateX(${-Math.max(0, mediaIdx - 1) * 96}px)`;
     setBackground(`radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
