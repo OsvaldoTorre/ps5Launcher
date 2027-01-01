@@ -31,13 +31,13 @@
       <h1>Tienda</h1>
     </div>
     <div class="right">
-      <button class="ico" aria-label="Buscar"><img src="assets/search.svg" width="26" height="26" alt="buscar del sistema, icono de lupa"></button>
-      <button class="ico" aria-label="Ajustes">
+      <button class="ico" id="search-btn" aria-label="Buscar"><img src="assets/search.svg" width="26" height="26" alt="buscar del sistema, icono de lupa"></button>
+      <button class="ico" id="settings-btn" aria-label="Ajustes">
         <img src="assets/settings.svg" width="26" height="26" alt="Ajustes del sistema, icono de engranaje">
         </button>
-        <button class="ico" aria-label="Perfil">
+        <button class="ico" id="profile-btn" aria-label="Perfil">
           <span class="avatar" style="display:block; width:40px; height:40px; min-width:26px; min-height:26px; aspect-ratio:1/1; border-radius:50%; overflow:hidden; flex-shrink:0;">
-            <img src="assets/avatar.png" width="26" height="26" alt="Avatar del usuario, icono de persona" style="width:100%; height:100%; object-fit:cover; display:block; border-radius:50%;">
+            <img id="profile-avatar-img" src="assets/avatar.png" width="26" height="26" alt="Avatar del usuario, icono de persona" style="width:100%; height:100%; object-fit:cover; display:block; border-radius:50%;">
           </span>
         </button>
       <span id="clock">--:--</span>
@@ -54,13 +54,14 @@
   <main id="hero">
     <video id="bg-video" muted loop playsinline></video>
     <div class="info">
-      <div id="gl-main">
-      </div>
+      <div id="gl-main"></div>
+      <div id="gl-meta"></div>
     </div>
     <div class="actions">
       <button class="btn play" id="play">Play</button>
       <button class="btn more" id="more" aria-label="Más opciones"><svg width="24" height="6" viewBox="0 0 24 6" fill="#fff"><circle cx="3" cy="3" r="2.4"/><circle cx="12" cy="3" r="2.4"/><circle cx="21" cy="3" r="2.4"/></svg></button>
     </div>
+    <section id="activities" aria-label="Actividades"></section>
   </main>
 
   <section id="library">
@@ -72,6 +73,7 @@
     <div class="infobar">
       <button id="sortbtn" class="fbtn" aria-label="Cambiar orden"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h11M4 17h6"/></svg></button>
       <button id="refbtn" class="fbtn" aria-label="Buscar juegos de nuevo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
+      <button id="addbtn" class="addbtn">+ Agregar juego</button>
       <span id="count"></span>
       <span id="sortlabel"></span>
     </div>
@@ -121,6 +123,91 @@
   </section>
 
   <div id="media">Tu música y videos van aquí</div>
+
+  <section id="profile" aria-label="Perfil y trofeos" hidden>
+    <div class="profile-scroll">
+      <div class="profile-head">
+        <button class="profile-avatar" id="profile-avatar-btn" aria-label="Cambiar avatar">
+          <img id="profile-avatar-big" src="assets/avatar.png" alt="">
+          <span>Cambiar</span>
+        </button>
+        <div class="profile-id">
+          <div class="profile-name-row">
+            <input id="profile-name" maxlength="40" aria-label="Nombre del perfil">
+            <button id="profile-save" class="pillbtn">Guardar</button>
+          </div>
+          <div class="profile-level">
+            <span id="profile-level-label">Nivel 1</span>
+            <div class="level-bar"><div id="profile-level-fill"></div></div>
+            <span id="profile-points"></span>
+          </div>
+          <div id="profile-stats" class="profile-stats"></div>
+        </div>
+        <button id="profile-close" class="pillbtn">Volver</button>
+      </div>
+      <h2 class="profile-h2">Trofeos locales</h2>
+      <p class="profile-note">Se ganan con lo que el launcher registra en esta PC: inicios de juego y tu biblioteca. No son trofeos de PlayStation ni de las tiendas.</p>
+      <div id="trophy-grid"></div>
+      <h2 class="profile-h2">Jugados recientemente</h2>
+      <div id="profile-recent"></div>
+    </div>
+  </section>
+
+  <div id="gameform" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="gameform-title">
+      <h2 id="gameform-title">Agregar juego de PC</h2>
+      <label>Nombre<input id="gf-title" maxlength="80" placeholder="Mi juego"></label>
+      <label>Ejecutable
+        <span class="gf-row"><input id="gf-exe" readonly placeholder="Elige el .exe del juego"><button id="gf-pick-exe" class="pillbtn">Elegir</button></span>
+      </label>
+      <label>Portada (opcional)
+        <span class="gf-row"><input id="gf-cover" readonly placeholder="Imagen cuadrada"><button id="gf-pick-cover" class="pillbtn">Elegir</button></span>
+      </label>
+      <label>Fondo (opcional)
+        <span class="gf-row"><input id="gf-hero" readonly placeholder="Imagen ancha"><button id="gf-pick-hero" class="pillbtn">Elegir</button></span>
+      </label>
+      <label>Argumentos (opcional)<input id="gf-args" placeholder="-fullscreen"></label>
+      <p id="gf-error" class="gf-error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="gf-cancel" class="pillbtn">Cancelar</button>
+        <button id="gf-save" class="pillbtn primary">Guardar juego</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confirm" class="modal" hidden>
+    <div class="modal-card small" role="dialog" aria-modal="true">
+      <h2 id="confirm-title">¿Quitar este juego?</h2>
+      <p id="confirm-text" class="profile-note"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="pillbtn">Cancelar</button>
+        <button id="confirm-ok" class="pillbtn danger">Quitar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="search" class="modal" hidden>
+    <div class="modal-card search-card" role="dialog" aria-modal="true" aria-labelledby="search-title">
+      <h2 id="search-title">Buscar juegos</h2>
+      <input id="search-input" maxlength="60" placeholder="Escribe el nombre de un juego" aria-label="Buscar juegos">
+      <div id="search-results"></div>
+      <div class="modal-actions"><button id="search-close" class="pillbtn">Cerrar</button></div>
+    </div>
+  </div>
+
+  <div id="settings" class="modal" hidden>
+    <div class="modal-card small" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <h2 id="settings-title">Ajustes</h2>
+      <div class="settings-list">
+        <button id="set-fullscreen" class="settings-row"><span>Pantalla completa</span><span id="set-fullscreen-state">—</span></button>
+        <button id="set-rescan" class="settings-row"><span>Buscar juegos de nuevo</span><span>›</span></button>
+        <button id="set-add" class="settings-row"><span>Agregar juego de PC</span><span>›</span></button>
+        <button id="set-profile" class="settings-row"><span>Perfil y trofeos</span><span>›</span></button>
+      </div>
+      <div class="modal-actions"><button id="settings-close" class="pillbtn">Cerrar</button></div>
+    </div>
+  </div>
+
   <div id="toast"></div>
   <script src="node_modules/hls.js/dist/hls.min.js"></script>
   <script src="renderer.js"></script>

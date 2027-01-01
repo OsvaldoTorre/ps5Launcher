@@ -6,15 +6,24 @@
   const topActions = [...document.querySelectorAll('#top .right > button.ico')];
 
   // Escala toda la UI a partir del diseño de 1326px de ancho
+  const REF_H = 764;
   function fit() {
-    const z = innerWidth / REF_W;
+    const z = Math.min(innerWidth / REF_W, innerHeight / REF_H);
     document.body.style.zoom = z;
-    document.body.style.height = (innerHeight / z) + 'px';
+    document.body.style.height = REF_H + 'px';
+    document.body.style.marginLeft = Math.max(0, (innerWidth / z - REF_W) / 2) + 'px';
+    document.body.style.marginTop = Math.max(0, (innerHeight / z - REF_H) / 2) + 'px';
   }
   addEventListener('resize', fit); fit();
 
   const all = await window.api.getGames();
   const system = await window.api.getSystem();
+  let profile = { name: 'Jugador', avatar: '', customized: false, played: {} };
+  try { profile = await window.api.getProfile(); } catch {}
+  if (profile.avatar) {
+    $('#profile-avatar-img').src = profile.avatar;
+    $('#profile-avatar-big').src = profile.avatar;
+  }
   all.forEach(g => { g.colors = g.colors && g.colors.length >= 2 ? g.colors : ['#2b5bff', '#7a1fa2', '#0b1020']; });
   const STORE_NAME = { steam: 'Steam', epic: 'Epic Games', gog: 'GOG', local: 'Local', all: 'Explorador' };
   const STORES = [
@@ -27,7 +36,11 @@
   const games = all.filter(isInstalled).sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0) || a.title.localeCompare(b.title, 'es'));
 
   // ---------- Estado ----------
-  let sel = 0, lastSel = -1, zone = 'row', btn = 0, cur = 0, mainTabIdx = 0;
+  const EXPLORE = 0;
+  const GAME_OFFSET = 1;
+  const LIB = games.length + GAME_OFFSET;
+  const STORE = LIB + 1;
+  let sel = games.length ? GAME_OFFSET : 0, lastSel = -1, zone = 'row', btn = 0, cur = 0, mainTabIdx = 0;
   let tab = 'games';                         // games | media | library | explore | store
   let stab = 'installed', lzone = 'tabs';    // biblioteca: header | tabs | toolbar | grid | side | stores
   let libToolIdx = 0, libHeaderIdx = 0, exploreHeaderIdx = 0;
@@ -36,15 +49,11 @@
   let exploreZone = 'filters', exploreFilterIdx = 0, exploreIndex = 0;
   let storeDeals = [], storeLoaded = false, storeLoadErrors = {};
   let storeZone = 'filters', storeHeaderIdx = 0, storeFilter = 'all', storeFilterIdx = 0, storeIndex = 0;
-  let previewIndex = 0;
+  let previewIndex = 0, actIdx = 0;
   const SORTS = ['Nombre (A-Z)', 'Nombre (Z-A)', 'Tienda'];
   const STABS = ['installed', 'owned', 'stores'];
   const EXPLORE_FILTERS = ['all', 'steam', 'epic', 'gog'];
   const PREVIEW_LIMIT = 5;
-  const EXPLORE = 0;
-  const GAME_OFFSET = 1;
-  const LIB = games.length + GAME_OFFSET;
-  const STORE = LIB + 1;
   const layers = [...document.querySelectorAll('.layer')];
   const bgVideo = $('#bg-video');
   const systemHeroVideo = $('#system-hero-video');
@@ -227,8 +236,15 @@
       button.classList.toggle('controller-focus', focused);
       button.classList.toggle('media-focus', tab === 'media' && focused);
     });
-    tiles.forEach((t, i) => t.classList.toggle('sel', i === sel));
-    row.style.transform = `translateX(${-sel * 82}px)`; // 76px de tile + 6px de gap
+    tiles.forEach((t, i) => {
+      t.classList.toggle('sel', i === sel);
+      // Como en PS5: el nombre va junto al icono grande y empuja los demás.
+      const name = t.querySelector('.name');
+      t.style.marginRight = i === sel && name ? (name.offsetWidth + 30) + 'px' : '';
+    });
+    document.querySelectorAll('.activity').forEach((c, i) =>
+      c.classList.toggle('focused', zone === 'activities' && i === actIdx));
+    row.style.transform = `translateX(${-Math.max(0, sel - 1) * 82}px)`; // el icono anterior queda visible, como en PS5
     renderExplorePreview();
     if (sel === EXPLORE) renderExplore();
     if (tab === 'store' || sel === STORE) renderStore();
@@ -262,7 +278,13 @@
 
     const main = $('#gl-main');
     main.replaceChildren();
-    main.classList.remove('long');
+    main.textContent = g.title || '';
+    main.classList.toggle('long', (g.title || '').length > 22);
+    $('#gl-meta').textContent = (isExplore || isLib || isStore)
+      ? (g.tagline || '')
+      : [STORE_NAME[g.store] || 'Local', isInstalled(g) ? 'Instalado' : 'No instalado', g.tagline]
+          .filter(Boolean).join(' · ');
+    renderActivities(isExplore || isLib || isStore ? null : g);
     $('#play').textContent = isExplore || isLib || isStore ? 'Abrir' : 'Play';
     const info = $('.info'); info.classList.remove('swap'); void info.offsetWidth; info.classList.add('swap');
     const actions = $('.actions'); actions.classList.remove('swap'); void actions.offsetWidth; actions.classList.add('swap');
@@ -323,7 +345,14 @@
       else if (dy > 0 && sel === STORE) return openStoreSection();
       else if (dy > 0) zone = 'play';
       else sel = clamp(sel + dx, 0, STORE);
-    } else { if (dy < 0) zone = 'row'; btn = clamp(btn + dx, 0, 1); }
+    } else if (zone === 'activities') {
+      if (dy < 0) zone = 'play';
+      else if (dx) actIdx = clamp(actIdx + dx, 0, Math.max(0, document.querySelectorAll('.activity').length - 1));
+    } else {
+      if (dy < 0) zone = 'row';
+      else if (dy > 0 && document.querySelectorAll('.activity').length) { zone = 'activities'; actIdx = 0; }
+      btn = clamp(btn + dx, 0, 1);
+    }
     render();
   }
 
@@ -361,6 +390,7 @@
     }
     if (sel === LIB) return enterInlineLibrary();
     if (sel === STORE) return openStoreSection();
+    if (zone === 'activities') { document.querySelectorAll('.activity')[actIdx]?.click(); return; }
     if (zone === 'row' || btn === 0) launchGame(games[sel - GAME_OFFSET]); else toast('Más opciones: próximamente');
   }
 
@@ -383,6 +413,9 @@
   function activateTopAction(index) {
     const button = topActions[index];
     if (!button) return;
+    if (button.id === 'profile-btn') { openProfile(); return; }
+    if (button.id === 'search-btn') { openSearch(); return; }
+    if (button.id === 'settings-btn') { openSettings(); return; }
     if (tab === 'library' || (tab === 'games' && (zone === 'library' || sel === LIB))) {
       if (tab === 'games') zone = 'library';
       lzone = 'header';
@@ -405,13 +438,44 @@
       mainTabIdx = index + 2;
       render();
     }
-    const label = button.getAttribute('aria-label');
-    if (label) toast(`${label}: próximamente`);
+    render();
   }
   document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   topActions.forEach((button, index) => button.addEventListener('click', () => activateTopAction(index)));
   $('#play').addEventListener('click', () => { zone = 'play'; btn = 0; render(); activate(); });
   $('#more').addEventListener('click', () => toast('Más opciones: próximamente'));
+
+
+  // ---------- Tarjetas de actividades (como PS5) ----------
+  function renderActivities(g) {
+    const box = $('#activities');
+    box.replaceChildren();
+    if (!g) return;
+    const t = trophyData();
+    const unlocked = t.defs.filter(x => x.unlocked).length;
+    const last = g.lastPlayed
+      ? new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' }).format(new Date(g.lastPlayed))
+      : '';
+    const cards = [
+      ['Actividad', g.launches ? 'Continuar jugando' : 'Empezar a jugar',
+        g.launches ? `${g.launches} ${g.launches === 1 ? 'inicio' : 'inicios'}${last ? ' · última vez ' + last : ''}` : 'Tu próxima partida empieza aquí.',
+        () => launchGame(g)],
+      ['Trofeos locales', `${unlocked} de ${t.defs.length} trofeos`,
+        t.points + ' puntos · Nivel ' + (1 + Math.floor(t.points / 100)), () => openProfile()],
+      ['Biblioteca', t.installed + ' juegos instalados', 'Toda tu colección en un solo lugar.',
+        () => { sel = LIB; zone = 'library'; render(); }],
+      ['Tienda', 'Ofertas y gratis', 'Promociones de Steam, Epic Games y GOG.',
+        () => { sel = STORE; openStoreSection(); }]
+    ];
+    cards.forEach(([kicker, title, sub, action], i) => {
+      const card = el('button', 'activity');
+      card.append(el('div', 'a-kicker', kicker), el('div', 'a-title', title),
+        el('div', 'a-sub', sub), el('span', 'a-go', '›'));
+      card.addEventListener('click', () => { actIdx = i; action(); });
+      box.append(card);
+    });
+    actIdx = clamp(actIdx, 0, cards.length - 1);
+  }
 
   // ---------- Biblioteca ----------
   const grid = $('#lgrid'), sideTiles = [...document.querySelectorAll('.stile')];
@@ -485,11 +549,16 @@
     exploreStatus.textContent = visible.length
       ? `${visible.length} novedades disponibles`
       : exploreLoaded ? 'No hay novedades disponibles para este filtro.' : 'Cargando novedades…';
+    if (exploreLoaded && !visible.length) {
+      const empty = el('div', 'grid-empty');
+      empty.append(el('h3', '', 'Sin novedades por ahora'),
+        el('p', '', 'No pudimos cargar las tiendas. Revisa tu conexión e inténtalo de nuevo.'));
+      const retry = el('button', 'pillbtn', 'Reintentar');
+      retry.addEventListener('click', loadExplore);
+      empty.append(retry);
+      exploreGrid.append(empty);
+    }
     exploreErrors.replaceChildren();
-    const errors = exploreLoadErrors || {};
-    Object.entries(errors).forEach(([store, message]) => {
-      exploreErrors.append(el('p', 'explore-error', `${STORE_NAME[store] || store}: ${message}`));
-    });
   }
   let exploreLoadErrors = {};
   async function loadExplore() {
@@ -593,11 +662,16 @@
     $('#store-status').textContent = visible.length
       ? `${visible.length} promociones disponibles`
       : storeLoaded ? 'No hay promociones disponibles para este filtro.' : 'Cargando ofertas y juegos gratis…';
-    const errors = $('#store-errors');
-    errors.replaceChildren();
-    Object.entries(storeLoadErrors).forEach(([store, message]) => {
-      errors.append(el('p', 'store-error', `${STORE_NAME[store] || store}: ${message}`));
-    });
+    if (storeLoaded && !visible.length) {
+      const empty = el('div', 'grid-empty');
+      empty.append(el('h3', '', 'Sin ofertas por ahora'),
+        el('p', '', 'No pudimos cargar las tiendas. Revisa tu conexión e inténtalo de nuevo.'));
+      const retry = el('button', 'pillbtn', 'Reintentar');
+      retry.addEventListener('click', loadStoreDeals);
+      empty.append(retry);
+      grid.append(empty);
+    }
+    $('#store-errors').replaceChildren();
   }
   async function loadStoreDeals() {
     storeLoaded = false;
@@ -768,10 +842,19 @@
       if (g.store) t.append(el('span', 'gbadge', STORE_NAME[g.store] || g.store));
       if (!isInstalled(g)) { const d = el('span', 'gdl'); d.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg>'; t.append(d); }
       t.append(el('div', 'glabel', g.title));
+      if (g.manual) {
+        const actions = el('span', 'gtile-actions');
+        const edit = el('button', '', '✎'); edit.title = 'Editar juego'; edit.setAttribute('aria-label', 'Editar ' + g.title);
+        edit.addEventListener('click', e => { e.stopPropagation(); openGameForm(g); });
+        const remove = el('button', '', '🗑'); remove.title = 'Quitar juego'; remove.setAttribute('aria-label', 'Quitar ' + g.title);
+        remove.addEventListener('click', e => { e.stopPropagation(); confirmRemoveGame(g); });
+        actions.append(edit, remove);
+        t.append(actions);
+      }
       t.addEventListener('click', () => { if (li === i && lzone === 'grid') activateLib(); else { li = i; lzone = 'grid'; renderLib(); } });
       grid.append(t);
     });
-    if (!list.length) grid.append(el('p', 'empty', 'No se encontraron juegos instalados. Instala uno desde Steam, Epic o GOG y busca de nuevo con la tecla R.'));
+    if (!list.length) grid.append(el('p', 'empty', 'No se encontraron juegos instalados. Instala uno desde Steam, Epic o GOG, o agrega uno de PC con el botón «Agregar juego».'));
     $('#count').textContent = (stab === 'installed' ? 'Juegos instalados: ' : 'Juegos en tu colección: ') + list.length;
     $('#sortlabel').textContent = 'Ordenar por: ' + SORTS[sortMode];
     li = clamp(li, 0, Math.max(0, list.length - 1));
@@ -793,6 +876,7 @@
     });
     $('#sortbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 0);
     $('#refbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 1);
+    $('#addbtn').classList.toggle('controller-focus', active && lzone === 'toolbar' && libToolIdx === 2);
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('active', b.dataset.s === stab));
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('controller-focus',
       active && lzone === 'tabs' && b.dataset.s === stab));
@@ -842,7 +926,7 @@
       }
       if (dy > 0) { if (stab === 'stores') lzone = 'stores'; else lzone = 'toolbar'; }
     } else if (lzone === 'toolbar') {
-      if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 1);
+      if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 2);
       if (dy < 0) lzone = 'tabs';
       else if (dy > 0) lzone = n ? 'grid' : 'side';
     } else if (lzone === 'grid') {
@@ -875,7 +959,8 @@
     }
     else if (lzone === 'toolbar') {
       if (libToolIdx === 0) cycleSort();
-      else rescan();
+      else if (libToolIdx === 1) rescan();
+      else openGameForm();
     } else if (lzone === 'grid') launchGame(list[li]);
     else if (lzone === 'side') toast(si === 0 ? 'Capturas: próximamente' : 'Mandos: próximamente');
     else if (lzone === 'stores') {
@@ -895,8 +980,240 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
   }
 
+
+  // ---------- Perfil, trofeos locales y agregar juegos ----------
+  let overlay = null; // 'profile' | 'gameform' | 'confirm'
+  let overlayFocus = [];
+  let overlayIdx = 0;
+  let editingGameId = null;
+  let confirmAction = null;
+
+  const TROPHY_POINTS = { bronze: 10, silver: 25, gold: 50, platinum: 100 };
+  function trophyData() {
+    const playedGames = all.filter(g => !g.demo && (g.launches || 0) > 0);
+    const totalLaunches = playedGames.reduce((n, g) => n + (g.launches || 0), 0);
+    const mostLaunched = playedGames.reduce((n, g) => Math.max(n, g.launches || 0), 0);
+    const installed = all.filter(g => !g.demo && isInstalled(g)).length;
+    const manual = all.filter(g => g.manual).length;
+    const defs = [
+      ['Primer inicio', 'Inicia un juego desde el launcher.', 'bronze', totalLaunches, 1],
+      ['En marcha', 'Inicia juegos 10 veces desde el launcher.', 'silver', totalLaunches, 10],
+      ['Veterano', 'Inicia juegos 50 veces desde el launcher.', 'gold', totalLaunches, 50],
+      ['Explorador', 'Juega 5 juegos distintos.', 'bronze', playedGames.length, 5],
+      ['Fiel', 'Inicia el mismo juego 10 veces.', 'silver', mostLaunched, 10],
+      ['Coleccionista', 'Ten 10 juegos instalados en tu biblioteca.', 'bronze', installed, 10],
+      ['A tu manera', 'Agrega un juego de PC desde la interfaz.', 'bronze', manual, 1],
+      ['Perfil listo', 'Personaliza tu nombre o tu avatar.', 'bronze', profile.customized ? 1 : 0, 1]
+    ].map(([title, desc, tier, value, goal]) => ({ title, desc, tier, value, goal, unlocked: value >= goal }));
+    const points = defs.filter(t => t.unlocked).reduce((n, t) => n + TROPHY_POINTS[t.tier], 0);
+    if (defs.every(t => t.unlocked)) defs.push({ title: 'Platino local', desc: 'Consigue todos los trofeos locales.', tier: 'platinum', value: 1, goal: 1, unlocked: true });
+    const totalPoints = points + (defs.some(t => t.tier === 'platinum') ? TROPHY_POINTS.platinum : 0);
+    return { defs, points: totalPoints, totalLaunches, playedGames, installed };
+  }
+  function renderProfile() {
+    const t = trophyData();
+    $('#profile-name').value = profile.name;
+    const level = 1 + Math.floor(t.points / 100);
+    $('#profile-level-label').textContent = 'Nivel ' + level;
+    $('#profile-level-fill').style.width = (t.points % 100) + '%';
+    $('#profile-points').textContent = t.points + ' puntos de trofeos';
+    const stats = $('#profile-stats');
+    stats.replaceChildren();
+    [[t.installed, 'juegos instalados'], [all.filter(g => !g.demo).length, 'en tu colección'],
+     [t.totalLaunches, 'inicios registrados'], [t.defs.filter(x => x.unlocked).length + '/' + t.defs.length, 'trofeos']]
+      .forEach(([value, label]) => {
+        const s = el('div', 'profile-stat');
+        s.append(el('b', '', String(value)), el('span', '', label));
+        stats.append(s);
+      });
+    const grid = $('#trophy-grid');
+    grid.replaceChildren();
+    t.defs.forEach(trophy => {
+      const card = el('div', 'trophy ' + trophy.tier + (trophy.unlocked ? '' : ' locked'));
+      card.append(el('span', 'trophy-icon', '🏆'));
+      const body = el('div');
+      body.append(el('h3', '', trophy.title), el('p', '', trophy.desc),
+        el('p', 'trophy-progress', trophy.unlocked ? 'Conseguido' : Math.min(trophy.value, trophy.goal) + ' / ' + trophy.goal));
+      card.append(body);
+      grid.append(card);
+    });
+    const recent = $('#profile-recent');
+    recent.replaceChildren();
+    const recentGames = t.playedGames.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 5);
+    if (!recentGames.length) recent.append(el('p', 'profile-empty', 'Todavía no inicias ningún juego desde el launcher.'));
+    recentGames.forEach(g => {
+      const card = el('button', 'recent-card');
+      card.append(makeCover(g), el('div', 'recent-title', g.title),
+        el('div', 'recent-meta', (g.launches || 0) + ((g.launches || 0) === 1 ? ' inicio' : ' inicios') +
+          (g.lastPlayed ? ' · ' + new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' }).format(new Date(g.lastPlayed)) : '')));
+      card.addEventListener('click', () => { closeOverlay(); launchGame(g); });
+      recent.append(card);
+    });
+  }
+  function setOverlay(name, focusables) {
+    overlay = name;
+    overlayFocus = focusables.filter(Boolean);
+    overlayIdx = 0;
+    paintOverlayFocus();
+  }
+  function paintOverlayFocus() {
+    overlayFocus.forEach((node, i) => node.classList.toggle('focused', i === overlayIdx));
+    const node = overlayFocus[overlayIdx];
+    if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function moveOverlay(dx, dy) {
+    if (!overlayFocus.length) return;
+    const step = dx || dy;
+    if (step) overlayIdx = clamp(overlayIdx + step, 0, overlayFocus.length - 1);
+    paintOverlayFocus();
+    playScrollSound();
+  }
+  function activateOverlay() {
+    const node = overlayFocus[overlayIdx];
+    if (!node) return;
+    if (node.tagName === 'INPUT') node.focus();
+    else node.click();
+  }
+  function closeOverlay() {
+    $('#profile').hidden = true;
+    $('#gameform').hidden = true;
+    $('#confirm').hidden = true;
+    $('#search').hidden = true;
+    $('#settings').hidden = true;
+    overlay = null;
+    overlayFocus = [];
+    if (document.activeElement) document.activeElement.blur();
+  }
+  function openProfile() {
+    renderProfile();
+    $('#profile').hidden = false;
+    setOverlay('profile', [$('#profile-avatar-btn'), $('#profile-name'), $('#profile-save'), $('#profile-close'),
+      ...document.querySelectorAll('#profile-recent .recent-card')]);
+  }
+  $('#profile-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  $('#profile-save').addEventListener('click', async () => {
+    const r = await window.api.saveProfile({ name: $('#profile-name').value });
+    if (!r.ok) return toast(r.error);
+    profile = { ...profile, ...r.profile };
+    renderProfile();
+    toast('Perfil guardado.');
+  });
+  $('#profile-avatar-btn').addEventListener('click', async () => {
+    const r = await window.api.pickAvatar();
+    if (!r.ok) { if (!r.canceled) toast('No se pudo cambiar el avatar.'); return; }
+    profile = { ...profile, ...r.profile };
+    if (profile.avatar) { $('#profile-avatar-img').src = profile.avatar; $('#profile-avatar-big').src = profile.avatar; }
+    renderProfile();
+    toast('Avatar actualizado.');
+  });
+
+  function openGameForm(game) {
+    editingGameId = game?.id || null;
+    $('#gameform-title').textContent = game ? 'Editar juego' : 'Agregar juego de PC';
+    $('#gf-title').value = game?.title || '';
+    $('#gf-exe').value = game?.exe || '';
+    $('#gf-cover').value = game?.coverPath || '';
+    $('#gf-hero').value = game?.heroPath || '';
+    $('#gf-args').value = (game?.args || []).join(' ');
+    $('#gf-error').textContent = '';
+    $('#gameform').hidden = false;
+    setOverlay('gameform', [$('#gf-title'), $('#gf-pick-exe'), $('#gf-pick-cover'), $('#gf-pick-hero'),
+      $('#gf-args'), $('#gf-cancel'), $('#gf-save')]);
+    $('#gf-title').focus();
+  }
+  async function pickInto(input, picker) {
+    const picked = await picker();
+    if (picked) input.value = picked;
+  }
+  $('#gf-pick-exe').addEventListener('click', () => pickInto($('#gf-exe'), () => window.api.pickExe()));
+  $('#gf-pick-cover').addEventListener('click', () => pickInto($('#gf-cover'), () => window.api.pickImage()));
+  $('#gf-pick-hero').addEventListener('click', () => pickInto($('#gf-hero'), () => window.api.pickImage()));
+  $('#gf-cancel').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  $('#addbtn').addEventListener('click', () => openGameForm());
+  function reloadLibrary() {
+    sessionStorage.setItem('openLib', '1');
+    sessionStorage.setItem('openLibInline', String(tab === 'games' && zone === 'library'));
+    location.reload();
+  }
+  $('#gf-save').addEventListener('click', async () => {
+    const data = {
+      id: editingGameId,
+      title: $('#gf-title').value,
+      exe: $('#gf-exe').value,
+      coverPath: $('#gf-cover').value,
+      heroPath: $('#gf-hero').value,
+      args: $('#gf-args').value.trim() ? $('#gf-args').value.trim().split(/\s+/) : []
+    };
+    const r = editingGameId ? await window.api.updateGame(data) : await window.api.addGame(data);
+    if (!r.ok) { $('#gf-error').textContent = r.error; return; }
+    toast(editingGameId ? 'Juego actualizado.' : 'Juego agregado a tu biblioteca.');
+    reloadLibrary();
+  });
+  function confirmRemoveGame(game) {
+    $('#confirm-title').textContent = '¿Quitar «' + game.title + '»?';
+    $('#confirm-text').textContent = 'Solo se quita del launcher. El juego no se desinstala de tu PC.';
+    confirmAction = async () => {
+      const r = await window.api.removeGame(game.id);
+      if (!r.ok) return toast(r.error);
+      toast('Juego quitado del launcher.');
+      reloadLibrary();
+    };
+    $('#confirm').hidden = false;
+    setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
+  }
+  $('#confirm-cancel').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  $('#confirm-ok').addEventListener('click', () => { const fn = confirmAction; closeOverlay(); if (fn) fn(); });
+
+
+  // ---------- Buscar y ajustes ----------
+  function renderSearchResults() {
+    const q = $('#search-input').value.trim().toLowerCase();
+    const box = $('#search-results');
+    box.replaceChildren();
+    const found = all.filter(g => !q || g.title.toLowerCase().includes(q)).slice(0, 12);
+    if (!found.length) { box.append(el('p', 'search-empty', 'Ningún juego coincide con tu búsqueda.')); return; }
+    found.forEach(g => {
+      const rowBtn = el('button', 'search-row');
+      const text = el('span');
+      text.append(el('div', 's-title', g.title),
+        el('div', 's-meta', (STORE_NAME[g.store] || 'Local') + ' · ' + (isInstalled(g) ? 'Instalado' : 'No instalado')));
+      rowBtn.append(makeCover(g), text);
+      rowBtn.addEventListener('click', () => {
+        closeOverlay();
+        const i = games.indexOf(g);
+        if (i >= 0) { setTab('games'); sel = i + GAME_OFFSET; zone = 'row'; render(true); }
+        else launchGame(g);
+      });
+      box.append(rowBtn);
+    });
+    setOverlay('search', [$('#search-input'), ...box.querySelectorAll('.search-row'), $('#search-close')]);
+  }
+  function openSearch() {
+    $('#search').hidden = false;
+    $('#search-input').value = '';
+    renderSearchResults();
+    $('#search-input').focus();
+  }
+  $('#search-input').addEventListener('input', renderSearchResults);
+  $('#search-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  async function openSettings() {
+    $('#settings').hidden = false;
+    setOverlay('settings', [$('#set-fullscreen'), $('#set-rescan'), $('#set-add'), $('#set-profile'), $('#settings-close')]);
+    try { $('#set-fullscreen-state').textContent = await window.api.isFullscreen() ? 'Activada' : 'Desactivada'; }
+    catch { $('#set-fullscreen-state').textContent = '—'; }
+  }
+  $('#settings-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  $('#set-fullscreen').addEventListener('click', async () => {
+    const on = await window.api.toggleFullscreen();
+    $('#set-fullscreen-state').textContent = on ? 'Activada' : 'Desactivada';
+  });
+  $('#set-rescan').addEventListener('click', () => { closeOverlay(); rescan(); });
+  $('#set-add').addEventListener('click', () => { closeOverlay(); openGameForm(); });
+  $('#set-profile').addEventListener('click', () => { closeOverlay(); openProfile(); });
+
   // ---------- Entradas ----------
   const nav = (dx, dy) => {
+    if (overlay) { moveOverlay(dx, dy); return; }
     const before = navigationState();
     if (tab === 'library') moveLib(dx, dy);
     else if (tab === 'explore' || (tab === 'games' && zone === 'explore')) moveExplore(dx, dy);
@@ -910,13 +1227,15 @@
     || ((tab === 'store' || (tab === 'games' && zone === 'store'))
       && storeZone === 'header' && storeHeaderIdx === 0);
   const ok = () => {
+    if (overlay) { playSystemSound('select'); activateOverlay(); return; }
     if (!isBackFocused()) playSystemSound('select');
     return tab === 'library' || (tab === 'games' && zone === 'library')
       ? activateLib()
       : tab === 'explore' ? activateExplore() : tab === 'store' ? activateStorePage() : activate();
   };
   const goBack = () => {
-    if (tab === 'library') closeLibrary();
+    if (overlay) { playSystemSound('back'); closeOverlay(); }
+    else if (tab === 'library') closeLibrary();
     else if (tab === 'explore') closeExplore();
     else if (tab === 'store') closeStoreSection();
     else if (tab === 'games' && zone !== 'row') {
@@ -937,6 +1256,11 @@
   });
   addEventListener('keydown', e => {
     const k = e.key;
+    if (e.target instanceof HTMLInputElement) {
+      if (k === 'Escape') { e.preventDefault(); goBack(); }
+      else if (k === 'Enter') { e.preventDefault(); if (overlay === 'profile') $('#profile-save').click(); else if (overlay === 'gameform') $('#gf-save').click(); else if (overlay === 'search') document.querySelector('#search-results .search-row')?.click(); }
+      return;
+    }
     if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter', ' '].includes(k)) e.preventDefault();
     if (k === 'ArrowRight') nav(1, 0);
     else if (k === 'ArrowLeft') nav(-1, 0);
@@ -946,6 +1270,8 @@
     else if (k === 'Escape' || k === 'Backspace') goBack();
     else if ((k === 's' || k === 'S') && (tab === 'library' || (tab === 'games' && zone === 'library'))) cycleSort();
     else if ((k === 'r' || k === 'R') && (tab === 'library' || (tab === 'games' && zone === 'library'))) rescan();
+    else if (!overlay && (k === 'e' || k === 'E') && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) openGameForm(list[li]);
+    else if (!overlay && k === 'Delete' && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) confirmRemoveGame(list[li]);
     else if (k === 'Tab') { e.preventDefault(); if (tab !== 'library' && tab !== 'explore' && tab !== 'store') setTab(tab === 'games' ? 'media' : 'games'); }
   });
 
@@ -969,15 +1295,18 @@
       pulse('a', b(0), ok, false);
       pulse('b', b(1), goBack, false);
       pulse('y', b(3), () => {
+        if (overlay) return;
         if (tab === 'library' || (tab === 'games' && zone === 'library')) cycleSort();
       }, false);
       pulse('x', b(2), () => {
+        if (overlay) return;
         if (tab === 'library' || (tab === 'games' && zone === 'library')) rescan();
         else if (tab === 'explore' && !$('#explore-refresh').disabled) loadExplore();
         else if ((tab === 'store' || (tab === 'games' && zone === 'store'))
           && !$('#store-refresh').disabled) loadStoreDeals();
       }, false);
       pulse('l1', b(4), () => {
+        if (overlay) return;
         if (tab === 'library' || (tab === 'games' && zone === 'library')) {
           lzone = 'tabs';
           setStab(STABS[clamp(STABS.indexOf(stab) - 1, 0, 2)]);
@@ -987,6 +1316,7 @@
         else { setTab('games'); zone = 'row'; render(); }
       }, false);
       pulse('r1', b(5), () => {
+        if (overlay) return;
         if (tab === 'library' || (tab === 'games' && zone === 'library')) {
           lzone = 'tabs';
           setStab(STABS[clamp(STABS.indexOf(stab) + 1, 0, 2)]);

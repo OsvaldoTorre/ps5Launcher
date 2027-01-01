@@ -8,8 +8,10 @@ Launcher de juegos para PC con una interfaz inspirada en PlayStation 5. Reúne j
 
 - Detecta juegos instalados en **Steam** en Windows y Linux.
 - Detecta instalaciones de **Epic Games** y **GOG** en Windows.
-- Permite agregar juegos o accesos directos desde `games.json`.
+- Permite agregar, editar y quitar juegos de PC desde la interfaz (Biblioteca → Agregar juego), además de los accesos manuales de `games.json`.
+- Perfil con avatar, nombre, nivel y trofeos locales basados en los inicios registrados en esta PC.
 - Muestra una biblioteca, una sección Explorar y ofertas/juegos gratis.
+- Inicio estilo PS5 con tarjetas de actividades, buscador de juegos y ajustes (pantalla completa, reescaneo, agregar juego y perfil).
 - Incluye navegación con teclado, mouse y mandos compatibles con la Gamepad API del navegador.
 - Puede ejecutarse en ventana o a pantalla completa.
 
@@ -80,7 +82,9 @@ Si no se encuentra ningún juego instalado ni agregado manualmente, se muestran 
 
 ## Agregar o personalizar juegos
 
-Edita `games.json`, que contiene una lista JSON. Puedes agregar un juego manual o usar una entrada para personalizar uno detectado automáticamente. Por ejemplo:
+Desde la interfaz: entra a **Biblioteca → + Agregar juego**, elige el ejecutable y, si quieres, portada y fondo. Esos juegos se guardan en los datos de usuario de la app y se pueden editar (✎ o tecla E) o quitar (🗑 o tecla Supr, con confirmación) sin desinstalar nada.
+
+También puedes editar `games.json`, que contiene una lista JSON. Puedes agregar un juego manual o usar una entrada para personalizar uno detectado automáticamente. Por ejemplo:
 
 ```json
 [
@@ -164,7 +168,8 @@ ps5-launcher/
 ## Datos y privacidad
 
 - `games.json`, `games.demo.json` y `system.json` son archivos de configuración del proyecto.
-- La última fecha de inicio se guarda en el directorio de datos de usuario de Electron, no en `games.json`.
+- La última fecha y el conteo de inicios, tu perfil y los juegos agregados desde la interfaz se guardan en el directorio de datos de usuario de Electron, no en `games.json`.
+- Los trofeos son locales del launcher y se calculan de esos inicios registrados; no son trofeos de PlayStation ni de las tiendas.
 - Parte del arte descargado puede guardarse en la caché de datos de usuario.
 - Explorar, las promociones y la consulta de algunos recursos gráficos requieren conexión a servicios de Steam, Epic Games o GOG.
 - La aplicación no solicita credenciales de esas tiendas para escanear instalaciones locales. Las páginas de tienda se abren en una ventana propia y mantienen su sesión local de navegador.

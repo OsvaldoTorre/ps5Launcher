@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
 
 const { scanInstalled } = require('./scanner');
 
@@ -10,7 +11,32 @@ const MANUAL = path.join(__dirname, 'games.json');
 const DEMO = path.join(__dirname, 'games.demo.json');
 const SYSTEM = path.join(__dirname, 'system.json');
 const playedFile = () => path.join(app.getPath('userData'), 'played.json');
+const profileFile = () => path.join(app.getPath('userData'), 'profile.json');
+const manualFile = () => path.join(app.getPath('userData'), 'manual-games.json');
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2)); };
+// played.json antes guardaba solo la fecha; ahora también cuenta inicios reales desde el launcher.
+function readPlayed() {
+  const raw = readJson(playedFile(), {});
+  const out = {};
+  for (const [id, v] of Object.entries(raw || {})) {
+    if (typeof v === 'number') out[id] = { last: v, launches: v ? 1 : 0 };
+    else if (v && typeof v === 'object') out[id] = { last: Number(v.last) || 0, launches: Math.max(0, Number(v.launches) || 0) };
+  }
+  return out;
+}
+function readProfile() {
+  const p = readJson(profileFile(), {});
+  return {
+    name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Jugador',
+    avatar: typeof p.avatar === 'string' && fs.existsSync(p.avatar) ? pathToFileURL(p.avatar).href : '',
+    customized: !!p.customized
+  };
+}
+function readManualGames() {
+  const list = readJson(manualFile(), []);
+  return Array.isArray(list) ? list.filter(g => g && g.id && g.title && g.exe) : [];
+}
 const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 function epicAppName(uri) {
@@ -31,16 +57,31 @@ async function loadGames(force) {
     if (hit) Object.assign(hit, clean(m), { id: hit.id });
     else list.push({ store: 'local', installed: true, ...clean(m), id: m.id || 'manual-' + norm(m.title) });
   }
+  // Juegos agregados desde la interfaz: viven en datos del usuario, no en games.json del repo.
+  for (const m of readManualGames()) {
+    if (list.some(d => d.id === m.id)) continue;
+    list.push({
+      ...m, store: 'local', installed: true, manual: true,
+      cover: m.coverPath && fs.existsSync(m.coverPath) ? pathToFileURL(m.coverPath).href : '',
+      hero: m.heroPath && fs.existsSync(m.heroPath) ? pathToFileURL(m.heroPath).href : ''
+    });
+  }
   list = list.filter(g => !g.hidden);
   let demo = false;
   if (!list.length) { list = readJson(DEMO, []); demo = true; } // sin juegos: se muestran ejemplos
-  const played = readJson(playedFile(), {});
-  list.forEach(g => { g.lastPlayed = Math.max(g.lastPlayed || 0, played[g.id] || 0); g.demo = demo; });
+  const played = readPlayed();
+  list.forEach(g => {
+    g.lastPlayed = Math.max(g.lastPlayed || 0, played[g.id]?.last || 0);
+    g.launches = played[g.id]?.launches || 0;
+    g.demo = demo;
+  });
   return (cache = list);
 }
 function markPlayed(id) {
-  const p = readJson(playedFile(), {}); p[id] = Date.now();
-  try { fs.writeFileSync(playedFile(), JSON.stringify(p)); } catch {}
+  const p = readPlayed();
+  p[id] = { last: Date.now(), launches: (p[id]?.launches || 0) + 1 };
+  try { writeJson(playedFile(), p); } catch {}
+  if (cache) cache.forEach(g => { if (g.id === id) { g.lastPlayed = p[id].last; g.launches = p[id].launches; } });
 }
 
 function createWindow() {
@@ -48,7 +89,8 @@ function createWindow() {
     width: 1326, height: 764, minWidth: 960, minHeight: 540,
     backgroundColor: '#05070b',
     autoHideMenuBar: true,
-    fullscreen: process.argv.includes('--fullscreen'),
+    show: false,
+    fullscreenable: true,
     title: 'Launcher',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -57,6 +99,11 @@ function createWindow() {
     }
   });
   win.setMenuBarVisibility(false);
+  win.once('ready-to-show', () => {
+    if (process.argv.includes('--fullscreen')) win.setFullScreen(true);
+    win.show();
+    win.focus();
+  });
   win.loadFile('index.html');
 
   // F11 = pantalla completa
@@ -66,8 +113,87 @@ function createWindow() {
   });
 }
 
+ipcMain.handle('window:is-fullscreen', e => BrowserWindow.fromWebContents(e.sender)?.isFullScreen() || false);
+ipcMain.handle('window:toggle-fullscreen', e => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return false;
+  win.setFullScreen(!win.isFullScreen());
+  return win.isFullScreen();
+});
 ipcMain.handle('games:get', () => loadGames());
 ipcMain.handle('games:rescan', () => loadGames(true));
+
+// ---------- Perfil y juegos agregados desde la interfaz ----------
+ipcMain.handle('profile:get', () => ({ ...readProfile(), played: readPlayed() }));
+ipcMain.handle('profile:save', (_e, data) => {
+  const name = String(data?.name || '').trim().slice(0, 40);
+  if (!name) return { ok: false, error: 'Escribe un nombre.' };
+  const prev = readJson(profileFile(), {});
+  writeJson(profileFile(), { ...prev, name, customized: true });
+  return { ok: true, profile: readProfile() };
+});
+async function pickFile(event, { title, filters }) {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters });
+  return r.canceled || !r.filePaths[0] ? '' : r.filePaths[0];
+}
+const IMAGE_FILTERS = [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }];
+ipcMain.handle('profile:avatar', async e => {
+  const src = await pickFile(e, { title: 'Elegir avatar', filters: IMAGE_FILTERS });
+  if (!src) return { ok: false, canceled: true };
+  const dest = path.join(app.getPath('userData'), 'avatar' + path.extname(src).toLowerCase());
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+  const prev = readJson(profileFile(), {});
+  writeJson(profileFile(), { ...prev, avatar: dest, customized: true });
+  return { ok: true, profile: readProfile() };
+});
+ipcMain.handle('game:pick-exe', e => pickFile(e, {
+  title: 'Elegir el ejecutable del juego',
+  filters: process.platform === 'win32'
+    ? [{ name: 'Juegos y accesos', extensions: ['exe', 'bat', 'cmd', 'lnk', 'url'] }, { name: 'Todos', extensions: ['*'] }]
+    : [{ name: 'Todos', extensions: ['*'] }]
+}));
+ipcMain.handle('game:pick-image', e => pickFile(e, { title: 'Elegir imagen', filters: IMAGE_FILTERS }));
+
+function cleanManualInput(data) {
+  const title = String(data?.title || '').trim().slice(0, 80);
+  const exe = String(data?.exe || '').trim();
+  if (!title) return { error: 'Escribe el nombre del juego.' };
+  if (!exe || !fs.existsSync(exe) || !fs.statSync(exe).isFile()) return { error: 'Elige un ejecutable que exista.' };
+  const img = p => (typeof p === 'string' && p && fs.existsSync(p) ? p : '');
+  const args = Array.isArray(data?.args) ? data.args.map(String).slice(0, 20) : [];
+  return { title, exe, args, cwd: path.dirname(exe), coverPath: img(data?.coverPath), heroPath: img(data?.heroPath) };
+}
+ipcMain.handle('game:add', (_e, data) => {
+  const cleanData = cleanManualInput(data);
+  if (cleanData.error) return { ok: false, error: cleanData.error };
+  const list = readManualGames();
+  const id = 'manual-' + (norm(cleanData.title) || 'juego') + '-' + Date.now().toString(36);
+  list.push({ id, ...cleanData });
+  writeJson(manualFile(), list);
+  cache = null;
+  return { ok: true, id };
+});
+ipcMain.handle('game:update', (_e, data) => {
+  const list = readManualGames();
+  const i = list.findIndex(g => g.id === data?.id);
+  if (i < 0) return { ok: false, error: 'Ese juego no se agregó desde la interfaz.' };
+  const cleanData = cleanManualInput(data);
+  if (cleanData.error) return { ok: false, error: cleanData.error };
+  list[i] = { id: list[i].id, ...cleanData };
+  writeJson(manualFile(), list);
+  cache = null;
+  return { ok: true, id: list[i].id };
+});
+ipcMain.handle('game:remove', (_e, id) => {
+  const list = readManualGames();
+  const next = list.filter(g => g.id !== id);
+  if (next.length === list.length) return { ok: false, error: 'Ese juego no se agregó desde la interfaz.' };
+  writeJson(manualFile(), next);
+  cache = null;
+  return { ok: true };
+});
 ipcMain.handle('system:get', () => {
   try {
     return JSON.parse(fs.readFileSync(SYSTEM, 'utf8'));
@@ -139,7 +265,7 @@ ipcMain.handle('explore:get', async () => {
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') itemsByStore[stores[index]] = result.value;
     else {
-      errors[stores[index]] = result.reason?.message || 'No se pudo cargar la tienda.';
+      errors[stores[index]] = 'Sin conexión con la tienda.';
       console.warn(`No se pudieron cargar novedades de ${stores[index]}: ${errors[stores[index]]}`);
     }
   });
@@ -226,7 +352,7 @@ ipcMain.handle('store:deals:get', async () => {
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') itemsByStore[stores[index]] = result.value;
     else {
-      errors[stores[index]] = result.reason?.message || 'No se pudieron cargar las ofertas.';
+      errors[stores[index]] = 'Sin conexión con la tienda.';
       console.warn(`No se pudieron cargar ofertas de ${stores[index]}: ${errors[stores[index]]}`);
     }
   });
