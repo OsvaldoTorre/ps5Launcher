@@ -323,7 +323,7 @@
 
   // ---------- Media (como PS5) ----------
   const MEDIA_APPS = [
-    { id: 'youtube', name: 'YouTube', glyph: '▶', desc: 'Videos y directos en pantalla grande.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
+    { id: 'youtube', name: 'YouTube', glyph: '▶', desc: 'Versión de TV, como en consola: navega con mando o teclado y mantén ○ para volver.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
     { id: 'netflix', name: 'Netflix', glyph: 'N', desc: 'Series y películas.', colors: ['#b00610', '#3d050a', '#0d0203'] },
     { id: 'disney', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
     { id: 'prime', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },

@@ -680,7 +680,6 @@ ipcMain.handle('store:open', (e, id) => {
 
 // ---------- Media: apps web y carpetas de medios ----------
 const MEDIA_APPS = {
-  youtube: 'https://www.youtube.com/tv',
   netflix: 'https://www.netflix.com/',
   disney: 'https://www.disneyplus.com/',
   prime: 'https://www.primevideo.com/',
@@ -688,10 +687,61 @@ const MEDIA_APPS = {
   twitch: 'https://www.twitch.tv/',
   crunchyroll: 'https://www.crunchyroll.com/'
 };
+// YouTube TV: la versión de consola/TV (leanback), como en PS5. Solo se
+// sirve con identidad de TV; con la de PC YouTube manda a la web normal.
+// Ventana propia a pantalla completa, sesión separada por usuario del
+// launcher, mando traducido a teclas (media-preload.js) y vuelta al
+// launcher con Esc en la raíz o manteniendo B/○.
+const YOUTUBE_TV_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Version/5.5 TV Safari/537.36';
+let youtubeTvWin = null;
+function openYouTubeTv(parent) {
+  if (youtubeTvWin && !youtubeTvWin.isDestroyed()) { youtubeTvWin.show(); youtubeTvWin.focus(); return; }
+  const w = new BrowserWindow({
+    parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: 'YouTube TV',
+    fullscreen: !!(parent && parent.isFullScreen()),
+    webPreferences: {
+      partition: 'persist:youtube-tv-' + activeUser().id,
+      preload: path.join(__dirname, 'media-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true
+    }
+  });
+  youtubeTvWin = w;
+  if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
+  w.setMenuBarVisibility(false);
+  w.webContents.setUserAgent(YOUTUBE_TV_UA);
+  w.loadURL('https://www.youtube.com/tv', { userAgent: YOUTUBE_TV_UA });
+  w.webContents.setWindowOpenHandler(({ url: target }) => { w.loadURL(target, { userAgent: YOUTUBE_TV_UA }); return { action: 'deny' }; });
+  w.webContents.on('before-input-event', (ev, i) => {
+    if (i.type !== 'keyDown') return;
+    if (i.key === 'Escape' || i.key === 'BrowserBack') {
+      ev.preventDefault();
+      const url = w.webContents.getURL();
+      const inApp = /^https:\/\/(www\.youtube\.com|accounts\.google\.com)\//.test(url);
+      if (inApp && w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
+      else w.close();
+    }
+  });
+  w.on('closed', () => {
+    youtubeTvWin = null;
+    if (parent && !parent.isDestroyed()) { parent.show(); parent.focus(); }
+  });
+}
+// Teclas del mando que manda media-preload.js, inyectadas en YouTube TV.
+ipcMain.on('media:gamepad', (e, action) => {
+  if (!youtubeTvWin || youtubeTvWin.isDestroyed() || e.sender !== youtubeTvWin.webContents) return;
+  if (action === 'close') { youtubeTvWin.close(); return; }
+  const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape' }[action];
+  if (!keyCode) return;
+  youtubeTvWin.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+  youtubeTvWin.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+});
 ipcMain.handle('media:open-app', (e, id) => {
+  const parent = BrowserWindow.fromWebContents(e.sender);
+  if (id === 'youtube') { openYouTubeTv(parent); return { ok: true }; }
   const url = MEDIA_APPS[id];
   if (!url) return { ok: false, error: 'App de media no válida.' };
-  openStoreWindow(BrowserWindow.fromWebContents(e.sender), url, 'Media');
+  openStoreWindow(parent, url, 'Media');
   return { ok: true };
 });
 const MEDIA_FOLDERS = { videos: 'videos', music: 'music', pictures: 'pictures', downloads: 'downloads' };
