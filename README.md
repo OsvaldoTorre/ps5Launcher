@@ -72,8 +72,8 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 
 ### Secciones principales
 
-- **Games** muestra accesos a Explorar, juegos detectados como instalados, Biblioteca y Tienda.
-- **Biblioteca** permite filtrar entre instalados, colección y tiendas; cambiar el orden y volver a escanear.
+- **Games** muestra Welcome con widgets (almacenamiento, mando, trofeos, actividad reciente, galería multimedia y tu colección, con datos reales de esta PC), Explorar, juegos detectados como instalados, Biblioteca y Tienda.
+- **Biblioteca** estilo Game Library de PS5: pestañas Tu colección, Instalado, Steam, Epic Games y GOG, tarjeta destacada de la colección y cuadrícula de portadas cuadradas; cambiar el orden y volver a escanear.
 - **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG.
 - **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games. Los precios pueden mostrarse en USD según los datos de las tiendas.
 - **Media** estilo PS5: fila de apps (YouTube, Netflix, Disney+, Prime Video, Spotify, Twitch, Crunchyroll) que se abren dentro del launcher, carpetas locales de Videos/Música/Capturas/Descargas con conteo real y tarjeta de tu media abajo a la derecha.

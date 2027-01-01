@@ -593,3 +593,63 @@ body[data-selection="explore"] #progress-card,body[data-selection="library"] #pr
 body[data-selection="store"] #progress-card{display:none}
 #media-cards{max-width:940px}
 .media-card{width:218px}
+
+/* ===== Welcome con widgets (como PS5) ===== */
+.welcome-tile{background:linear-gradient(150deg,#123a8f,#071a4d)}
+.welcome-shapes{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-size:17px;line-height:1.15;color:#fff}
+.tile.sel .welcome-shapes{font-size:27px;gap:4px 12px}
+#welcome{position:absolute;left:52px;right:52px;top:286px;bottom:26px;display:none;z-index:1}
+body[data-tab="games"][data-selection="welcome"] #welcome{display:block;animation:rise .5s both cubic-bezier(.2,.8,.2,1)}
+body[data-tab="games"][data-selection="welcome"] #hero{display:none}
+#welcome-widgets{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;height:100%}
+.widget{position:relative;padding:20px 22px;border-radius:14px;text-align:left;
+  background:rgba(6,12,28,.72);backdrop-filter:blur(16px);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.09),0 14px 36px rgba(0,0,0,.42);
+  transition:transform .22s cubic-bezier(.2,.8,.2,1),background .22s,box-shadow .22s}
+.widget:hover{background:rgba(16,28,58,.82)}
+.widget.focused{transform:translateY(-3px) scale(1.02);background:rgba(22,38,76,.9);
+  box-shadow:0 0 0 2px #fff,0 16px 42px rgba(0,0,0,.5)}
+.w-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.w-kicker{font-size:14px;font-weight:400;color:rgba(255,255,255,.88)}
+.w-ring{width:58px;height:58px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:22px;
+  border:3px solid rgba(255,255,255,.22);color:rgba(255,255,255,.55)}
+.w-ring.on{border-color:#2ee66b;color:#fff;box-shadow:0 0 18px rgba(46,230,107,.35)}
+.w-title{margin-top:10px;font-size:27px;font-weight:400;line-height:1.12}
+.w-sub{margin-top:7px;font-size:15px;font-weight:300;color:rgba(255,255,255,.72);line-height:1.4}
+.w-bar{margin-top:16px;height:7px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+.w-bar-fill{height:100%;border-radius:4px;background:linear-gradient(90deg,#18c0ff,#2b5bff)}
+
+/* ===== Biblioteca como Game Library de PS5 ===== */
+#libhead{display:none!important}
+.lib-title{position:absolute;top:26px;left:52px;display:flex;align-items:center;gap:16px}
+.lib-title-icon{width:52px;height:52px;border-radius:12px;display:grid;place-items:center;
+  background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.lib-title h2{font-size:24px;font-weight:300}
+body[data-tab="games"][data-selection="library"] .lib-title{display:none}
+body[data-tab="games"][data-selection="library"][data-zone="library"] .lib-title{display:flex}
+body[data-tab="games"][data-selection="library"] .subtabs{top:12px}
+body[data-tab="games"][data-selection="library"][data-zone="library"] .subtabs{top:96px}
+.subtabs{top:96px;left:52px;gap:34px}
+.stab{padding:9px 16px;font-size:19px}
+.stab.active{background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+#lib-section{position:absolute;top:158px;left:52px;font-size:17px;font-weight:300;color:rgba(255,255,255,.85)}
+body[data-tab="games"][data-selection="library"] #lib-section{display:none}
+body[data-tab="games"][data-selection="library"][data-zone="library"] #lib-section{display:block}
+.infobar{top:148px;left:auto;right:52px;justify-content:flex-end}
+body[data-tab="games"][data-selection="library"] .infobar{top:62px}
+body[data-tab="games"][data-selection="library"][data-zone="library"] .infobar{top:148px}
+#viewport{top:196px;left:44px;width:1238px}
+body[data-tab="games"][data-selection="library"] #viewport{top:110px}
+body[data-tab="games"][data-selection="library"][data-zone="library"] #viewport{top:196px}
+#lgrid{grid-template-columns:repeat(6,190px);grid-auto-rows:190px;gap:16px}
+.gtile{width:190px;height:190px}
+#side{display:none!important}
+.lib-featured{grid-column:span 2;grid-row:span 2;position:relative;border-radius:12px;overflow:hidden;
+  padding:28px;background:linear-gradient(150deg,#e8eaf2,#b9c2d8 55%,#7e8cab);color:#141824;
+  box-shadow:0 14px 36px rgba(0,0,0,.45)}
+.lib-featured-shapes{display:grid;grid-template-columns:1fr 1fr;width:150px;gap:6px 16px;
+  font-size:52px;line-height:1.1;color:rgba(20,24,36,.55)}
+.lib-featured-title{position:absolute;left:28px;bottom:64px;font-size:34px;font-weight:400;line-height:1.05;max-width:300px}
+.lib-featured-sub{position:absolute;left:28px;bottom:28px;font-size:15px;color:rgba(20,24,36,.72)}
+.infobar{gap:14px}
+#sortlabel{margin-left:0}

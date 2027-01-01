@@ -65,12 +65,23 @@
     <aside id="progress-card" aria-label="Progreso y trofeos"></aside>
   </main>
 
+  <section id="welcome" aria-label="Welcome">
+    <div id="welcome-widgets"></div>
+  </section>
+
   <section id="library">
-    <div class="subtabs">
-      <button class="stab active" data-s="installed">Instalado</button>
-      <button class="stab" data-s="owned">Tu colección</button>
-      <button class="stab" data-s="stores">Tiendas</button>
+    <div class="lib-title">
+      <span class="lib-title-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5" opacity=".65"/><rect x="3" y="13" width="8" height="8" rx="1.5" opacity=".65"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg></span>
+      <h2>Biblioteca de juegos</h2>
     </div>
+    <div class="subtabs">
+      <button class="stab active" data-s="owned">Tu colección</button>
+      <button class="stab" data-s="installed">Instalado</button>
+      <button class="stab" data-s="steam">Steam</button>
+      <button class="stab" data-s="epic">Epic Games</button>
+      <button class="stab" data-s="gog">GOG</button>
+    </div>
+    <h3 id="lib-section"></h3>
     <div class="infobar">
       <button id="sortbtn" class="fbtn" aria-label="Cambiar orden"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h11M4 17h6"/></svg></button>
       <button id="refbtn" class="fbtn" aria-label="Buscar juegos de nuevo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>

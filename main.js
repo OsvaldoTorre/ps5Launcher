@@ -503,7 +503,13 @@ ipcMain.handle('os:info', async () => {
       nets.push({ name, address: n.address });
     }
   }
+  let storage = null;
+  try {
+    const st = fs.statfsSync(os.homedir());
+    storage = { free: st.bavail * st.bsize, total: st.blocks * st.bsize };
+  } catch {}
   return {
+    storage,
     platform: process.platform,
     platformName: process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform,
     hostname: os.hostname(),
