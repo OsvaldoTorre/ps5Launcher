@@ -538,6 +538,12 @@ body[data-szone="filters"] .store-filter.active{color:#fff}
 .gf-row .pillbtn{margin-top:7px;flex:none}
 .gf-error{min-height:22px;margin-top:14px;color:#ffb3a7;font-size:14px}
 .modal-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:24px}
+#owner-choice-list{display:grid;gap:10px;margin-top:18px}
+.owner-choice-btn{display:flex;justify-content:space-between;align-items:center;gap:14px;width:100%;
+  padding:16px 20px;border-radius:14px;background:rgba(255,255,255,.09);text-align:left}
+.owner-choice-btn:hover{background:rgba(255,255,255,.18)}
+.owner-choice-btn .owner-name{font-size:17px}
+.owner-choice-btn .owner-store{color:#aeb2b9;font-size:14px;white-space:nowrap}
 .gtile .gtile-actions{position:absolute;top:8px;right:8px;display:flex;gap:6px;opacity:0;transition:opacity .2s;z-index:2}
 body[data-lzone="grid"] .gtile.sel .gtile-actions,.gtile:hover .gtile-actions{opacity:1}
 .gtile-actions button{width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.68);display:grid;place-items:center;font-size:15px}

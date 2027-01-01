@@ -1,4 +1,4 @@
-// Cambio de sesión de plataforma al jugar, por usuario del launcher.
+// Cambio de sesión de plataforma al jugar, por cuenta dueña del juego.
 //
 // Reglas de la casa:
 // - Nunca se guarda ninguna contraseña. La primera vez cada persona
@@ -9,13 +9,12 @@
 //   cierra Steam, pone la cuenta del usuario activo como AutoLoginUser
 //   y vuelve a abrir Steam con esa cuenta antes de lanzar el juego.
 //   Así, usuario 1 y usuario 2 juegan PUBG cada uno con su cuenta.
-// - Epic (Windows): si el usuario cambió, se cierra la sesión guardada
-//   de Epic y al abrir el juego Epic pide iniciar sesión con la cuenta
-//   de esa persona en su ventana oficial.
-// - GOG y Xbox (Windows): su sesión vive en Galaxy / la cuenta de
-//   Microsoft de Windows y no se puede cambiar desde fuera sin guardar
-//   credenciales. Si el usuario cambió, se abre la app oficial para
-//   cambiar de cuenta ahí y se vuelve a tocar Jugar.
+// - Epic, GOG y Xbox (Windows): la sesión de cada cuenta se guarda por
+//   separado (bóveda local) y se restaura la de la cuenta dueña del
+//   juego antes de abrirlo. Primera vez cada cuenta entra en la app
+//   oficial y vuelve a tocar Jugar para guardar su sesión. Si la
+//   plataforma invalida la sesión guardada, su app pedirá entrar de
+//   nuevo y la sesión renovada se vuelve a guardar al cambiar.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -176,13 +175,143 @@ async function prepareSteam({ account, userName }) {
   };
 }
 
-// ---------- Epic Games ----------
-async function prepareEpic({ userName }) {
-  const ini = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-    'EpicGamesLauncher', 'Saved', 'Config', 'Windows', 'GameUserSettings.ini');
-  await closeProcess('EpicGamesLauncher.exe');
-  // Quitar la sesión recordada: al abrir el juego, Epic pide iniciar
-  // sesión en su ventana oficial con la cuenta de esta persona.
+// ---------- Epic / GOG / Xbox: sesión guardada por cuenta ----------
+// Cada cuenta conectada guarda su sesión de la app oficial por separado
+// (bóveda en los datos del usuario) y antes de jugar se restaura la de
+// la cuenta dueña del juego. Primera vez: la persona inicia sesión en
+// la app oficial y vuelve a tocar Jugar; ahí se guarda su sesión.
+// Nunca se guarda ninguna contraseña. Si la plataforma invalida la
+// sesión guardada, su app pedirá entrar de nuevo: se entra, y al
+// cambiar de cuenta la sesión renovada se vuelve a guardar sola.
+const APP_PROCESSES = {
+  epic: ['EpicGamesLauncher.exe'],
+  gog: ['GalaxyClient.exe'],
+  xbox: ['XboxPcApp.exe', 'Microsoft.GamingApp.exe', 'XboxApp.exe']
+};
+function localAppData() {
+  return process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+}
+function roamingAppData() {
+  return process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+}
+// Archivos/carpetas donde cada app oficial guarda su sesión en Windows.
+function vaultSources(platform) {
+  const local = localAppData();
+  if (platform === 'epic') return [{
+    name: 'GameUserSettings.ini',
+    from: path.join(local, 'EpicGamesLauncher', 'Saved', 'Config', 'Windows', 'GameUserSettings.ini')
+  }];
+  if (platform === 'gog') return [
+    { name: 'galaxy-configuration', from: path.join(local, 'GOG.com', 'Galaxy', 'Configuration') },
+    { name: 'galaxy-roaming', from: path.join(roamingAppData(), 'GOG.com', 'Galaxy') }
+  ];
+  if (platform === 'xbox') return [
+    { name: 'gamingapp-localstate', from: path.join(local, 'Packages', 'Microsoft.GamingApp_8wekyb3d8bbwe', 'LocalState') },
+    { name: 'gamingapp-settings', from: path.join(local, 'Packages', 'Microsoft.GamingApp_8wekyb3d8bbwe', 'Settings') },
+    { name: 'xboxapp-localstate', from: path.join(local, 'Packages', 'Microsoft.XboxApp_8wekyb3d8bbwe', 'LocalState') },
+    { name: 'xboxapp-settings', from: path.join(local, 'Packages', 'Microsoft.XboxApp_8wekyb3d8bbwe', 'Settings') }
+  ];
+  return [];
+}
+const VAULT_SKIP = /(^|[\\/])(cache|code cache|gpucache|logs?|temp|crashpad)([\\/]|$)/i;
+function copySession(src, dest, budget) {
+  const stat = fs.statSync(src);
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(src)) {
+      if (VAULT_SKIP.test(entry)) continue;
+      copySession(path.join(src, entry), path.join(dest, entry), budget);
+    }
+    return;
+  }
+  budget.bytes += stat.size;
+  if (budget.bytes > 64 * 1024 * 1024) throw new Error('Sesión demasiado grande para guardar.');
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+}
+function vaultDirFor(vaultDir, platform, accountKey) {
+  return path.join(vaultDir, platform, String(accountKey).replace(/[^a-z0-9-]/gi, '-'));
+}
+function hasSnapshot(vaultDir, platform, accountKey) {
+  if (!vaultDir || !accountKey) return false;
+  try { return fs.existsSync(path.join(vaultDirFor(vaultDir, platform, accountKey), 'meta.json')); }
+  catch { return false; }
+}
+function captureSnapshot(vaultDir, platform, accountKey) {
+  if (!vaultDir || !accountKey) return false;
+  const dest = vaultDirFor(vaultDir, platform, accountKey);
+  const tmp = dest + '.tmp';
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    const budget = { bytes: 0 };
+    const entries = [];
+    for (const source of vaultSources(platform)) {
+      if (!exists(source.from)) continue;
+      copySession(source.from, path.join(tmp, source.name), budget);
+      entries.push(source.name);
+    }
+    if (!entries.length) { fs.rmSync(tmp, { recursive: true, force: true }); return false; }
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'meta.json'),
+      JSON.stringify({ platform, capturedAt: Date.now(), entries }, null, 2), { mode: 0o600 });
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(tmp, dest);
+    return true;
+  } catch {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+    return false;
+  }
+}
+async function restoreSnapshot(vaultDir, platform, accountKey) {
+  const dest = vaultDirFor(vaultDir, platform, accountKey);
+  let meta = null;
+  try { meta = JSON.parse(fs.readFileSync(path.join(dest, 'meta.json'), 'utf8')); } catch {}
+  if (!meta || !Array.isArray(meta.entries)) return false;
+  for (const image of APP_PROCESSES[platform] || []) await closeProcess(image);
+  const byName = Object.fromEntries(vaultSources(platform).map(s => [s.name, s.from]));
+  for (const name of meta.entries) {
+    const target = byName[name];
+    const saved = path.join(dest, name);
+    if (!target || !exists(saved)) continue;
+    fs.rmSync(target, { recursive: true, force: true });
+    copySession(saved, target, { bytes: 0 });
+  }
+  return true;
+}
+function deleteVault(accountKeys, vaultDir) {
+  if (!vaultDir) return;
+  for (const key of accountKeys || []) {
+    const platform = String(key).split('-')[0];
+    try { fs.rmSync(vaultDirFor(vaultDir, platform, key), { recursive: true, force: true }); } catch {}
+  }
+}
+async function openOfficialApp(platform) {
+  if (platform === 'epic') {
+    const candidates = [
+      'C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe',
+      'C:\\Program Files\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe'
+    ];
+    const exe = candidates.find(exists);
+    if (exe) await runDetached(exe, []);
+  } else if (platform === 'gog') {
+    const candidates = [
+      'C:\\Program Files (x86)\\GOG Galaxy\\GalaxyClient.exe',
+      'C:\\Program Files\\GOG Galaxy\\GalaxyClient.exe'
+    ];
+    const exe = candidates.find(exists);
+    if (exe) await runDetached(exe, []);
+  } else if (platform === 'xbox') {
+    await runDetached('explorer.exe',
+      ['shell:AppsFolder\\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App']);
+  }
+}
+// Primera vez sin sesión guardada: se limpia la sesión recordada de
+// Epic para que entre la cuenta correcta; en GOG/Xbox la persona
+// cambia de cuenta dentro de la app oficial.
+async function clearRememberedSession(platform) {
+  for (const image of APP_PROCESSES[platform] || []) await closeProcess(image);
+  if (platform !== 'epic') return;
+  const ini = vaultSources('epic')[0].from;
   try {
     if (exists(ini)) {
       const text = fs.readFileSync(ini, 'utf8');
@@ -190,52 +319,37 @@ async function prepareEpic({ userName }) {
       if (next !== text) fs.writeFileSync(ini, next);
     }
   } catch {}
-  return {
-    ok: true, switched: true,
-    notice: `Epic pedirá iniciar sesión con la cuenta de ${userName} en su ventana oficial. Tu contraseña no se guarda.`
-  };
 }
 
-// ---------- GOG / Xbox: abrir la app oficial para cambiar de cuenta ----------
-async function prepareGog({ userName }) {
-  const candidates = [
-    'C:\\Program Files (x86)\\GOG Galaxy\\GalaxyClient.exe',
-    'C:\\Program Files\\GOG Galaxy\\GalaxyClient.exe'
-  ];
-  const exe = candidates.find(exists);
-  if (exe) await runDetached(exe, []);
-  return {
-    ok: false, needsLogin: true, pending: true,
-    error: `Cambia de cuenta en GOG Galaxy a la de ${userName} y vuelve a tocar Jugar. El launcher no guarda tu contraseña.`
-  };
-}
-async function prepareXbox({ userName }) {
-  await runDetached('explorer.exe',
-    ['shell:AppsFolder\\Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App']);
-  return {
-    ok: false, needsLogin: true, pending: true,
-    error: `La sesión de Xbox es la cuenta de Microsoft de Windows: cámbiala en la app de Xbox a la de ${userName} y vuelve a tocar Jugar.`
-  };
-}
-
-const PREPARE = { steam: prepareSteam, epic: prepareEpic, gog: prepareGog, xbox: prepareXbox };
 const PLATFORM_NAME = { steam: 'Steam', epic: 'Epic Games', gog: 'GOG', xbox: 'Xbox' };
 
-// state: { last: { [platform]: userId }, pending: { [platform]: userId } }
+// state: { last: { [platform]: accountKey }, pending: { [platform]: {key, capture} } }
 // getState/saveState los pone main (viven en users.json).
-async function preparePlatformSession({ platform, account, userId, userName, getState, saveState }) {
-  if (!PREPARE[platform] || !account?.connected) return { ok: true, switched: false };
+// accountKey identifica la cuenta dueña del juego: dos cuentas de la
+// misma plataforma (ej. Minecraft en Xbox 1 y Doom en Xbox 2) cambian
+// solas según el juego que se toque.
+async function preparePlatformSession({ platform, account, accountKey, userId, userName, vaultDir, getState, saveState }) {
+  if (!PLATFORM_NAME[platform] || !account?.connected) return { ok: true, switched: false };
+  const key = accountKey || account.key || userId;
+  const label = account.accountName || userName;
   const state = getState();
   state.last = state.last || {};
   state.pending = state.pending || {};
-  if (state.last[platform] === userId) return { ok: true, switched: false };
-  if (state.pending[platform] === userId) {
-    // Ya se abrió la app oficial para cambiar de cuenta: se asume hecho
-    // y se juega. Si no se cambió, la plataforma lo dirá al abrir.
+  if (state.last[platform] === key) return { ok: true, switched: false };
+  const pending = state.pending[platform];
+  const pendingKey = typeof pending === 'string' ? pending : pending?.key;
+  if (pendingKey === key && pending?.capture) {
+    // Ya inició sesión en la app oficial: se guarda su sesión y se juega.
+    if (!captureSnapshot(vaultDir, platform, key)) {
+      return {
+        ok: false, needsLogin: true,
+        error: `Todavía no se guardó la sesión de ${PLATFORM_NAME[platform]} de ${label}: entra con esa cuenta en la app oficial y vuelve a tocar Jugar.`
+      };
+    }
     delete state.pending[platform];
-    state.last[platform] = userId;
+    state.last[platform] = key;
     saveState(state);
-    return { ok: true, switched: true, notice: `Jugando con la cuenta de ${PLATFORM_NAME[platform]} de ${userName}.` };
+    return { ok: true, switched: true, notice: `Sesión de ${PLATFORM_NAME[platform]} guardada para ${label}. La próxima vez cambiará sola.` };
   }
   if (!isWin) {
     return {
@@ -243,16 +357,44 @@ async function preparePlatformSession({ platform, account, userId, userName, get
       notice: `El cambio automático de sesión de ${PLATFORM_NAME[platform]} es en Windows; aquí se abre con la sesión actual.`
     };
   }
-  const r = await PREPARE[platform]({ account, userId, userName });
-  if (r.ok) {
-    state.last[platform] = userId;
-    delete state.pending[platform];
-    saveState(state);
-  } else if (r.pending) {
-    state.pending[platform] = userId;
-    saveState(state);
+  if (platform === 'steam') {
+    const r = await prepareSteam({ account, userName: label });
+    if (r.ok) {
+      state.last[platform] = key;
+      delete state.pending[platform];
+      saveState(state);
+    }
+    return r;
   }
-  return r;
+  // Antes de cambiar, se refresca la sesión guardada de la cuenta que
+  // estaba activa (por si la plataforma la renovó o pidió entrar otra vez).
+  const prev = state.last[platform];
+  if (prev && prev !== key && hasSnapshot(vaultDir, platform, prev))
+    captureSnapshot(vaultDir, platform, prev);
+  if (hasSnapshot(vaultDir, platform, key)) {
+    const restored = await restoreSnapshot(vaultDir, platform, key).catch(() => false);
+    if (restored) {
+      state.last[platform] = key;
+      delete state.pending[platform];
+      saveState(state);
+      return {
+        ok: true, switched: true,
+        notice: `Sesión de ${PLATFORM_NAME[platform]} cambiada a la cuenta ${label}. Si pide entrar, hazlo en su ventana oficial y vuelve a tocar Jugar.`
+      };
+    }
+  }
+  // Primera vez con esta cuenta: sesión oficial y luego Jugar otra vez.
+  await clearRememberedSession(platform);
+  await openOfficialApp(platform);
+  state.pending[platform] = { key, capture: true };
+  saveState(state);
+  return {
+    ok: false, needsLogin: true, pending: true,
+    error: `Primera vez: entra en ${PLATFORM_NAME[platform]} con la cuenta ${label} (tu contraseña no se guarda) y vuelve a tocar Jugar. Después el cambio será automático.`
+  };
 }
 
-module.exports = { preparePlatformSession, parseLoginUsers, markLoginUser };
+module.exports = {
+  preparePlatformSession, parseLoginUsers, markLoginUser, deleteVault,
+  captureSnapshot, restoreSnapshot, hasSnapshot, vaultSources
+};

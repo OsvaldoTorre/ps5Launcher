@@ -65,7 +65,9 @@ function hydrateUser(u) {
     avatarPreset: AVATAR_PRESETS[u.avatarPreset] ? u.avatarPreset : '',
     customized: !!u.customized, createdAt: u.createdAt || 0,
     played: u.played && typeof u.played === 'object' ? u.played : {},
-    manualGames: Array.isArray(u.manualGames) ? u.manualGames : []
+    manualGames: Array.isArray(u.manualGames) ? u.manualGames : [],
+    // Cuenta elegida para juegos que están en varias cuentas/plataformas.
+    gameOwners: u.gameOwners && typeof u.gameOwners === 'object' ? u.gameOwners : {}
   };
 }
 function readUsers() {
@@ -165,21 +167,32 @@ async function loadGames(force) {
       hero: m.heroPath && fs.existsSync(m.heroPath) ? pathToFileURL(m.heroPath).href : ''
     });
   }
-  // Biblioteca de las cuentas conectadas (Steam/Epic/GOG/Xbox): se suma a lo
-  // local sin pisarlo. Si el juego ya está instalado, manda el instalado y
-  // la cuenta solo aporta portada, logros y tiempo jugado.
+  // Biblioteca de las cuentas conectadas (Steam/Epic/GOG/Xbox, varias
+  // cuentas por plataforma): se une sin duplicar juegos. Si el juego ya
+  // está instalado, manda el instalado y las cuentas aportan portada,
+  // logros y tiempo jugado. Cada juego recuerda qué cuentas lo tienen
+  // (owners) para cambiar a esa cuenta antes de abrirlo; si está en
+  // varias, se elige con cuál jugarlo.
   for (const ag of accounts.accountGames()) {
-    const hit = list.find(d => d.id === ag.id || (d.store === ag.store && norm(d.title) === norm(ag.title)));
+    const hit = list.find(d => d.id === ag.id || norm(d.title) === norm(ag.title));
     if (hit) {
       hit.fromAccount = true;
-      hit.externalId = hit.externalId || ag.externalId;
-      hit.installUri = hit.installUri || ag.installUri;
+      hit.owners = hit.owners || [];
+      for (const owner of ag.owners || [])
+        if (!hit.owners.some(o => o.accountKey === owner.accountKey)) hit.owners.push(owner);
+      if (!hit.externalId && hit.store === ag.store) hit.externalId = ag.externalId;
+      if (!hit.installUri && hit.store === ag.store) hit.installUri = ag.installUri;
       if (!hit.cover && ag.cover) hit.cover = ag.cover;
       if (!hit.hero && ag.hero) hit.hero = ag.hero;
-      if (ag.achievements) hit.achievements = ag.achievements;
-      if (ag.playtimeMinutes) hit.playtimeMinutes = ag.playtimeMinutes;
+      if (ag.achievements && !hit.achievements) hit.achievements = ag.achievements;
+      if (ag.playtimeMinutes) hit.playtimeMinutes = Math.max(hit.playtimeMinutes || 0, ag.playtimeMinutes);
       if (ag.lastPlayed) hit.lastPlayed = Math.max(hit.lastPlayed || 0, ag.lastPlayed);
     } else list.push({ ...ag });
+  }
+  const gameOwners = activeUser()?.gameOwners || {};
+  for (const g of list) {
+    g.owners = g.owners || [];
+    g.preferredOwnerKey = gameOwners[g.id] || '';
   }
   list = list.filter(g => !g.hidden);
   let demo = false;
@@ -200,11 +213,13 @@ function markPlayed(id) {
   if (cache) cache.forEach(g => { if (g.id === id) { g.lastPlayed = p[id].last; g.launches = p[id].launches; } });
 }
 
+const sessionVaultDir = () => path.join(app.getPath('userData'), 'session-vault');
 // Cuentas de plataformas (Ajustes → Usuarios y cuentas).
 accounts.register(ipcMain, {
   userData: app.getPath('userData'),
   getParent: e => BrowserWindow.fromWebContents(e.sender),
   onLibraryChanged: () => { cache = null; },
+  onDisconnectAccount: accountKey => sessions.deleteVault([accountKey], sessionVaultDir()),
   activeUser: readUsers().activeUserId,
   migrationUser: readUsers().users[0].id
 });
@@ -306,7 +321,8 @@ ipcMain.handle('users:delete', (_e, userId) => {
   const user = store.users.find(u => u.id === id);
   if (!user) return { ok: false, error: 'Ese usuario no existe.' };
   store.users = store.users.filter(u => u.id !== id);
-  // Sus cuentas de plataforma y su avatar se borran con el usuario.
+  // Sus cuentas de plataforma, sesiones guardadas y avatar se borran con él.
+  sessions.deleteVault(accounts.accountKeys(id), sessionVaultDir());
   accounts.deleteUser(id);
   if (user.avatar) { try { fs.unlinkSync(user.avatar); } catch {} }
   if (store.activeUserId === id) store.activeUserId = store.users[0].id;
@@ -537,30 +553,58 @@ ipcMain.handle('explore:open', async (_e, item) => {
   return { ok: true };
 });
 
-// Antes de jugar/descargar un juego de plataforma, la sesión de esa
-// plataforma pasa a ser la del usuario activo del launcher.
-async function prepareSession(g) {
+// Antes de jugar/descargar, la sesión de la plataforma pasa a ser la de
+// la cuenta dueña del juego (ej. Minecraft en Xbox cuenta 1 y Doom en
+// Xbox cuenta 2: cada uno entra con su cuenta).
+async function prepareSession(g, owner) {
   const user = activeUser();
+  const platform = owner?.store || g.store;
+  const account = accounts.getAccount(platform, owner?.accountKey);
   return sessions.preparePlatformSession({
-    platform: g.store,
-    account: accounts.getAccount(g.store),
-    userId: user.id, userName: user.name,
+    platform, account,
+    accountKey: owner?.accountKey || account?.key,
+    userId: user.id, userName: account?.accountName || user.name,
+    vaultDir: sessionVaultDir(),
     getState: () => readUsers().platformSessions,
     saveState: state => { readUsers().platformSessions = state; saveUsers(); }
   });
 }
+// Qué cuenta abre el juego: la elegida ahora, la guardada de antes, la
+// única que lo tiene, o se pregunta si está en varias.
+function resolveOwner(g, ownerKey) {
+  const owners = g.owners || [];
+  if (!owners.length) return { owner: null };
+  const chosen = owners.find(o => o.accountKey === ownerKey);
+  if (chosen) {
+    const user = activeUser();
+    user.gameOwners = user.gameOwners || {};
+    user.gameOwners[g.id] = chosen.accountKey;
+    saveUsers();
+    g.preferredOwnerKey = chosen.accountKey;
+    return { owner: chosen };
+  }
+  const preferred = owners.find(o => o.accountKey === g.preferredOwnerKey);
+  if (preferred) return { owner: preferred };
+  if (owners.length === 1) return { owner: owners[0] };
+  return { needsOwnerChoice: true, owners };
+}
 
 // Se lanza por id: el renderer nunca manda rutas a ejecutar.
-ipcMain.handle('game:launch', async (e, id) => {
+ipcMain.handle('game:launch', async (e, id, ownerKey) => {
   const g = (await loadGames()).find(x => x.id === id);
   if (!g) return { ok: false, error: 'Juego no encontrado.' };
   if (g.demo) return { ok: false, error: 'Es un juego de ejemplo. Instala uno desde Steam, Epic o GOG.' };
   if (g.installed === false) return { ok: false, error: 'Este juego no está instalado. Descárgalo desde su tienda.' };
-  const session = await prepareSession(g);
+  const resolved = resolveOwner(g, ownerKey);
+  if (resolved.needsOwnerChoice)
+    return { ok: false, needsOwnerChoice: true, owners: resolved.owners };
+  const owner = resolved.owner;
+  const session = await prepareSession(g, owner);
   if (!session.ok) return { ok: false, needsLogin: !!session.needsLogin, error: session.error };
-  if (g.uri) {
-    if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(g.uri)) return { ok: false, error: 'Enlace no permitido.' };
-    await shell.openExternal(g.uri); markPlayed(id);
+  const uri = (owner?.uri && (owner.store === g.store || !g.exe)) ? owner.uri : g.uri;
+  if (uri) {
+    if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(uri)) return { ok: false, error: 'Enlace no permitido.' };
+    await shell.openExternal(uri); markPlayed(id);
     return { ok: true, notice: session.notice || '' };
   }
   if (!g.exe) return { ok: false, error: 'Agrega "exe" o "uri" a este juego en games.json.' };
@@ -579,21 +623,26 @@ ipcMain.handle('game:launch', async (e, id) => {
   });
 });
 
-// Descargar un juego de tu biblioteca que no está instalado: se abre la
-// tienda oficial para instalarlo ahí (Xbox: su tienda, sin descarga directa).
-ipcMain.handle('game:download', async (_e, id) => {
+// Descargar un juego de tu biblioteca que no está instalado: primero se
+// cambia a la cuenta dueña y se abre su tienda oficial para instalarlo
+// ahí (Xbox: su tienda, sin descarga directa).
+ipcMain.handle('game:download', async (_e, id, ownerKey) => {
   const g = (await loadGames()).find(x => x.id === id);
   if (!g) return { ok: false, error: 'Juego no encontrado.' };
   if (g.demo) return { ok: false, error: 'Es un juego de ejemplo.' };
   if (g.installed !== false) return { ok: false, error: 'Este juego ya está instalado.' };
-  const session = await prepareSession(g);
+  const resolved = resolveOwner(g, ownerKey);
+  if (resolved.needsOwnerChoice)
+    return { ok: false, needsOwnerChoice: true, owners: resolved.owners };
+  const owner = resolved.owner;
+  const session = await prepareSession(g, owner);
   if (!session.ok) return { ok: false, needsLogin: !!session.needsLogin, error: session.error };
-  const uri = g.installUri || '';
+  const uri = owner?.installUri || g.installUri || '';
   if (!/^(steam|com\.epicgames\.launcher|goggalaxy|ms-windows-store):/i.test(uri))
     return { ok: false, error: 'Esta plataforma no permite abrir la descarga desde el launcher. Instálalo desde su tienda.' };
   try {
     await shell.openExternal(uri);
-    return { ok: true, store: g.store, notice: session.notice || '' };
+    return { ok: true, store: owner?.store || g.store, notice: session.notice || '' };
   } catch {
     return { ok: false, error: 'No se pudo abrir la tienda oficial. Revisa que esté instalada en esta PC.' };
   }
