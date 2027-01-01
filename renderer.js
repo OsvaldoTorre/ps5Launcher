@@ -195,6 +195,14 @@
        linear-gradient(160deg, ${g.colors[2] || '#0b1020'}, #05070b)`;
   const makeCover = g => { const c = el('div', 'cover'); c.style.background = coverBg(g); if (!g.cover) c.append(el('span', '', g.title)); return c; };
 
+  // Nombre bajo el icono seleccionado, tras la etiqueta de plataforma, como en PS5.
+  const makeName = (title, tag) => {
+    const n = el('div', tag ? 'name with-tag' : 'name');
+    if (tag) n.append(el('span', 'tag', tag));
+    n.append(document.createTextNode(title));
+    return n;
+  };
+
   // ---------- Inicio ----------
   function makeSystemTile(key, index) {
     const item = system.items[key];
@@ -224,7 +232,7 @@
   const exploreTile = makeSystemTile('explore', EXPLORE);
   const tiles = [welcomeTile, exploreTile, ...games.map((g, i) => {
     const t = el('div', 'tile');
-    t.append(makeCover(g), el('div', 'name', g.title));
+    t.append(makeCover(g), makeName(g.title, STORE_NAME[g.store] || 'Local'));
     t.addEventListener('click', () => {
       const index = i + GAME_OFFSET;
       if (tab !== 'games') return;
@@ -257,7 +265,7 @@
     tiles.forEach((t, i) => t.classList.toggle('sel', i === sel));
     document.querySelectorAll('.activity').forEach((c, i) =>
       c.classList.toggle('focused', zone === 'activities' && i === actIdx));
-    row.style.transform = `translateX(${-Math.max(0, sel - 1) * 82}px)`; // el icono anterior queda visible, como en PS5
+    row.style.transform = `translateX(${-Math.max(0, sel - 1) * 96}px)`; // el icono anterior queda visible, como en PS5
     renderExplorePreview();
     if (sel === WELCOME) renderWelcome();
     if (sel === EXPLORE) renderExplore();
@@ -326,7 +334,7 @@
   const mediaTiles = MEDIA_APPS.map((app, i) => {
     const t = el('div', 'tile media-tile');
     t.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
-    t.append(el('span', 'media-glyph', app.glyph), el('div', 'name', app.name));
+    t.append(el('span', 'media-glyph', app.glyph), makeName(app.name, 'Media'));
     t.addEventListener('click', () => {
       if (tab !== 'media') return;
       if (mediaIdx === i && zone === 'media-row') activateMedia();
@@ -361,7 +369,7 @@
       button.classList.toggle('controller-focus', zone === 'header' && mainTabIdx === i + 2));
     // Igual que en Games: nombre debajo del icono, fila sin empujes.
     mediaTiles.forEach((t, i) => t.classList.toggle('sel', i === mediaIdx));
-    mediaRow.style.transform = `translateX(${-Math.max(0, mediaIdx - 1) * 82}px)`;
+    mediaRow.style.transform = `translateX(${-Math.max(0, mediaIdx - 1) * 96}px)`;
     setBackground(`radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
     $('#media-title').textContent = app.name;
     $('#media-title').classList.toggle('long', app.name.length > 14);

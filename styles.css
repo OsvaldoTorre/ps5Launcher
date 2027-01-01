@@ -24,21 +24,21 @@ body[data-system-video="on"] #system-hero-video{opacity:.52}
 body[data-video="on"] #bg-video{opacity:1;visibility:visible}
 .info,.actions{position:relative;z-index:1}
 #shade{background:
-  linear-gradient(90deg,rgba(3,5,9,.94) 0%,rgba(3,5,9,.6) 34%,rgba(3,5,9,0) 64%),
-  linear-gradient(180deg,rgba(3,5,9,.8) 0,rgba(3,5,9,0) 26%,rgba(3,5,9,0) 72%,rgba(3,5,9,.75) 100%)}
+  linear-gradient(90deg,rgba(3,5,9,.86) 0%,rgba(3,5,9,.42) 32%,rgba(3,5,9,0) 58%),
+  linear-gradient(180deg,rgba(3,5,9,.55) 0,rgba(3,5,9,0) 24%,rgba(3,5,9,0) 70%,rgba(3,5,9,.62) 100%)}
 
 /* Barra superior */
 #top{position:absolute;top:0;left:0;right:0;height:74px;z-index:10;display:flex;align-items:center;
-  justify-content:space-between;padding:0 6px 0 52px;
+  justify-content:space-between;padding:0 4px 0 24px;
   transition:transform .35s cubic-bezier(.2,.8,.2,1),opacity .25s ease}
-nav{display:flex;gap:59px}
-.tab{padding:8px 14px;border-radius:24px;font-size:26px;font-weight:300;color:#8b8e94;
+nav{display:flex;gap:62px}
+.tab{padding:6px 6px;border-radius:24px;font-size:27px;font-weight:300;color:#8b8e94;
   transition:color .2s,background-color .2s,transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s}
 .tab.active{color:#fff;font-weight:400}
 .right{display:flex;align-items:center;flex-shrink:0}
 .ico{width:76px;height:44px;display:grid;place-items:center;border-radius:22px;
   transition:background .2s,transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s}
-#top .right > .ico{width:44px;height:44px;margin:0 16px;border-radius:50%}
+#top .right > .ico{width:38px;height:44px;margin:0 4px;border-radius:50%}
 #top button:focus:not(.controller-focus){outline:none}
 .ico:hover{background:rgba(255,255,255,.18)}
 #top .tab.controller-focus{border-radius:0;color:#fff;background-color:rgba(255,255,255,.2);
@@ -73,23 +73,23 @@ nav{display:flex;gap:59px}
   box-shadow:0 0 0 1.5px rgba(255,255,255,.95),0 0 24px 5px rgba(255,255,255,.42)}
 #top .ico[aria-label="Perfil"].controller-focus img,#top .ico[aria-label="Perfil"].media-focus img{
   transform:none;filter:none}
-#clock{flex:0 0 100px;margin-right:20px;margin-left:20px;font-size:26px;font-weight:300;letter-spacing:.5px;
+#clock{flex:0 0 82px;margin-right:14px;margin-left:8px;font-size:27px;font-weight:300;letter-spacing:.5px;
   white-space:nowrap;text-align:center}
 
 /* Fila de juegos */
-#shelf{position:absolute;top:80px;left:0;right:0;height:350px;
+#shelf{position:absolute;top:76px;left:0;right:0;height:350px;
   animation:rise .7s .1s both cubic-bezier(.2,.8,.2,1);
   transition:transform .42s cubic-bezier(.2,.8,.2,1),opacity .3s ease}
 #shelf > .store{position:absolute;left:22px;top:3px;width:76px;height:78px;border-radius:12px;
   background:rgba(255,255,255,.05);display:grid;place-items:center}
-#rail{position:absolute;left:22px;right:0;top:-10px;height:182px;overflow:hidden;
+#rail{position:absolute;left:6px;right:0;top:-6px;height:182px;overflow:hidden;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 6px)}
-#row{display:flex;align-items:flex-start;gap:6px;padding:18px 0 14px 8px;width:max-content;
+#row{display:flex;align-items:flex-start;gap:10px;padding:14px 0 14px 4px;width:max-content;
   transition:transform .38s cubic-bezier(.2,.8,.2,1)}
-.tile{position:relative;flex:none;width:76px;height:78px;margin-top:2px;border-radius:11px;cursor:pointer;
+.tile{position:relative;flex:none;width:86px;height:86px;margin-top:2px;border-radius:11px;cursor:pointer;
   transition:width .3s cubic-bezier(.2,.8,.2,1),height .3s cubic-bezier(.2,.8,.2,1),margin .3s cubic-bezier(.2,.8,.2,1),
     transform .25s ease,filter .25s ease,box-shadow .25s ease}
-.tile.sel{width:128px;height:128px;margin-top:0;margin-right:6px}
+.tile.sel{width:124px;height:124px;margin-top:0;margin-right:0}
 .tile:not(.sel){filter:brightness(.72) saturate(.82)}
 .tile.sel{z-index:1;transform:translateY(-3px);filter:brightness(1.08) saturate(1.08);
   box-shadow:0 10px 28px rgba(0,0,0,.42),0 0 22px rgba(255,255,255,.16)}
@@ -98,7 +98,7 @@ nav{display:flex;gap:59px}
 .cover::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.14),transparent 45%,rgba(0,0,0,.45))}
 .cover span{position:relative;font-size:10px;font-weight:400;line-height:1.05;text-transform:uppercase;
   text-shadow:0 1px 3px rgba(0,0,0,.6)}
-.tile.sel .cover span{font-size:15px}
+.tile.sel .cover span{font-size:14px}
 .tile.sel::after{content:"";position:absolute;inset:-4px;border-radius:15px;border:2px solid rgba(255,255,255,.92);
   box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 24px rgba(255,255,255,.18);opacity:0;transition:opacity .2s;pointer-events:none}
 body[data-zone="row"] .tile.sel::after,
@@ -109,9 +109,12 @@ body[data-tab="games"][data-zone="explore"] .tile.sel::after{opacity:1}
 @media (prefers-reduced-motion:reduce){.tile.sel::after{animation:none}}
 /* Como en PS5: el nombre va DEBAJO del icono grande seleccionado,
    alineado a su izquierda y pasando por debajo de los demás iconos. */
-.tile .name{position:absolute;left:2px;top:calc(100% + 12px);white-space:nowrap;font-size:20px;font-weight:300;
+.tile .name{position:absolute;left:2px;top:calc(100% + 11px);white-space:nowrap;font-size:23px;font-weight:300;
   opacity:0;transition:opacity .25s;text-shadow:0 1px 6px rgba(0,0,0,.7);pointer-events:none}
 .tile.sel .name{opacity:1}
+.tile .name.with-tag{left:54px}
+.tile .name .tag{display:inline-block;margin-right:12px;font-size:13px;font-weight:700;font-style:italic;
+  letter-spacing:.4px;vertical-align:3px;color:rgba(255,255,255,.92)}
 .system-tile{background:rgba(255,255,255,.08);display:grid;place-items:center}
 .system-tile.explore{background:linear-gradient(145deg,rgba(31,145,190,.35),rgba(255,255,255,.06))}
 .system-tile.library{background:linear-gradient(145deg,rgba(101,89,210,.36),rgba(255,255,255,.06))}
@@ -120,19 +123,19 @@ body[data-tab="games"][data-zone="explore"] .tile.sel::after{opacity:1}
 .tile.sel .system-icon{width:52px;height:52px}
 
 /* Hero */
-#hero{position:absolute;left:52px;top:300px;right:0;bottom:0;display:flex;flex-direction:column;justify-content:flex-end;
-  padding-bottom:32px;animation:rise .7s .25s both cubic-bezier(.2,.8,.2,1)}
+#hero{position:absolute;left:112px;top:286px;right:0;bottom:0;display:flex;flex-direction:column;justify-content:flex-end;
+  padding-bottom:20px;animation:rise .7s .25s both cubic-bezier(.2,.8,.2,1)}
 .info{min-height:0}
 .info.swap{animation:swap .5s cubic-bezier(.2,.8,.2,1)}
 .actions.swap{animation:actions-rise .5s cubic-bezier(.2,.8,.2,1)}
-#gl-main{font-family:Inter,"Segoe UI",sans-serif;font-size:56px;font-weight:400;line-height:.98;letter-spacing:1.5px;
-  text-transform:uppercase;max-width:560px;text-shadow:0 2px 14px rgba(0,0,0,.5)}
-#gl-main.long{font-size:40px}
+#gl-main{font-family:Inter,"Segoe UI",sans-serif;font-size:46px;font-weight:400;line-height:.98;letter-spacing:1.5px;
+  text-transform:uppercase;max-width:470px;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+#gl-main.long{font-size:35px}
 .actions{position:relative;left:0;margin-top:12px;display:flex;gap:12px;align-items:center}
-.btn{height:52px;border-radius:26px;background:rgba(38,38,42,.78);backdrop-filter:blur(12px);
+.btn{height:50px;border-radius:25px;background:rgba(38,38,42,.78);backdrop-filter:blur(12px);
   transition:background .15s,color .15s,transform .15s}
-.play{width:243px;font-size:20px;font-weight:400}
-.more{width:52px;display:grid;place-items:center}
+.play{width:268px;font-size:20px;font-weight:400}
+.more{width:50px;display:grid;place-items:center}
 .btn:hover{background:rgba(70,70,76,.85)}
 body[data-zone="play"] .btn.focus{background:#f4f4f6;color:#111;transform:scale(1.05);box-shadow:0 6px 28px rgba(255,255,255,.2)}
 body[data-zone="play"] .btn.focus svg{fill:#111}
@@ -184,27 +187,27 @@ body[data-tab="games"][data-selection="library"][data-zone="library"] #library{t
 body[data-tab="media"] #media{display:block;animation:rise .45s both cubic-bezier(.2,.8,.2,1)}
 body[data-tab="media"] #shelf,body[data-tab="media"] #hero,
 body[data-tab="media"] #library,body[data-tab="media"] #explore,body[data-tab="media"] #store{display:none}
-#media-rail{position:absolute;left:22px;right:0;top:70px;height:182px;overflow:hidden;
+#media-rail{position:absolute;left:6px;right:0;top:70px;height:182px;overflow:hidden;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 6px)}
-#media-row{display:flex;align-items:flex-start;gap:6px;padding:18px 0 14px 8px;width:max-content;
+#media-row{display:flex;align-items:flex-start;gap:10px;padding:14px 0 14px 4px;width:max-content;
   transition:transform .38s cubic-bezier(.2,.8,.2,1)}
 .media-tile{background:rgba(255,255,255,.08);display:grid;place-items:center}
 .media-glyph{font-size:34px;font-weight:400;line-height:1;text-shadow:0 2px 10px rgba(0,0,0,.45)}
 .tile.sel .media-glyph{font-size:52px}
 body[data-tab="media"][data-zone="media-row"] .media-tile.sel::after{opacity:1}
-#media-hero{position:absolute;left:52px;top:300px;right:52px;bottom:0;display:flex;flex-direction:column;
-  justify-content:flex-end;padding-bottom:32px}
+#media-hero{position:absolute;left:112px;top:286px;right:60px;bottom:0;display:flex;flex-direction:column;
+  justify-content:flex-end;padding-bottom:20px}
 #media-kicker{font-size:15px;letter-spacing:2px;text-transform:uppercase;color:rgba(255,255,255,.75)}
-#media-title{font-size:56px;font-weight:400;line-height:.98;letter-spacing:1.5px;text-transform:uppercase;
-  max-width:640px;text-shadow:0 2px 14px rgba(0,0,0,.5)}
-#media-title.long{font-size:40px}
-#media-desc{margin-top:8px;font-size:18px;font-weight:300;color:rgba(255,255,255,.82);max-width:620px}
+#media-title{font-size:46px;font-weight:400;line-height:.98;letter-spacing:1.5px;text-transform:uppercase;
+  max-width:470px;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+#media-title.long{font-size:35px}
+#media-desc{margin-top:7px;font-size:16px;font-weight:300;color:rgba(255,255,255,.82);max-width:620px}
 #media-hero .actions{margin-top:16px}
 body[data-zone="media-actions"] #media-open.focus,body[data-zone="media-actions"] #media-folder.focus{
   background:#f4f4f6;color:#111;transform:scale(1.05);box-shadow:0 6px 28px rgba(255,255,255,.2)}
 body[data-zone="media-actions"] #media-folder.focus svg{stroke:#111}
-#media-cards{display:flex;gap:14px;margin-top:26px}
-.media-card{position:relative;width:290px;height:118px;padding:18px 20px;border-radius:14px;text-align:left;
+#media-cards{display:flex;gap:14px;margin-top:22px}
+.media-card{position:relative;width:186px;height:102px;padding:14px 16px;border-radius:14px;text-align:left;
   background:rgba(20,22,28,.62);backdrop-filter:blur(14px);box-shadow:0 12px 32px rgba(0,0,0,.4);
   transition:transform .2s,background .2s,box-shadow .2s}
 .media-card:hover{background:rgba(44,47,56,.78)}
@@ -540,18 +543,18 @@ body[data-lzone="grid"] .gtile.sel .gtile-actions,.gtile:hover .gtile-actions{op
 .gtile-actions button:hover{background:rgba(255,255,255,.9);color:#111}
 
 /* ===== Mejoras PS5: meta, actividades, buscar, ajustes, estados vacíos ===== */
-#gl-meta{margin-top:10px;font-size:17px;font-weight:300;color:rgba(255,255,255,.82);
+#gl-meta{margin-top:8px;font-size:15px;font-weight:300;color:rgba(255,255,255,.82);
   text-shadow:0 1px 8px rgba(0,0,0,.65);max-width:640px}
-#activities{display:flex;gap:14px;margin-top:30px;padding-right:52px}
-.activity{position:relative;flex:0 0 218px;height:138px;border-radius:14px;padding:18px 20px;text-align:left;
+#activities{display:flex;gap:14px;margin-top:22px;padding-right:60px}
+.activity{position:relative;flex:0 0 186px;height:102px;border-radius:12px;padding:14px 16px;text-align:left;
   background:linear-gradient(150deg,rgba(255,255,255,.16),rgba(255,255,255,.05));
   backdrop-filter:blur(16px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 12px 32px rgba(0,0,0,.35);
   transition:transform .25s cubic-bezier(.2,.8,.2,1),background .25s,box-shadow .25s}
 .activity:hover{background:linear-gradient(150deg,rgba(255,255,255,.24),rgba(255,255,255,.09))}
 .activity .a-kicker{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:rgba(255,255,255,.68)}
-.activity .a-title{margin-top:8px;font-size:21px;font-weight:400;line-height:1.15}
-.activity .a-sub{margin-top:7px;font-size:14px;font-weight:300;color:rgba(255,255,255,.78);line-height:1.35}
-.activity .a-go{position:absolute;right:16px;bottom:14px;width:34px;height:34px;border-radius:50%;
+.activity .a-title{margin-top:5px;font-size:18px;font-weight:400;line-height:1.15}
+.activity .a-sub{margin-top:4px;font-size:13px;font-weight:300;color:rgba(255,255,255,.78);line-height:1.35}
+.activity .a-go{position:absolute;right:12px;bottom:10px;width:28px;height:28px;border-radius:50%;
   display:grid;place-items:center;background:rgba(255,255,255,.16);font-size:17px}
 body[data-zone="activities"] .activity.focused{transform:translateY(-4px) scale(1.035);
   background:linear-gradient(150deg,rgba(255,255,255,.3),rgba(255,255,255,.12));
@@ -581,7 +584,7 @@ body[data-zone="activities"] .activity.focused{transform:translateY(-4px) scale(
 .grid-empty p{margin:10px auto 20px;max-width:560px;font-size:15px;line-height:1.5;color:#9a9da3}
 
 /* Tarjeta de progreso/trofeos abajo a la derecha, como la referencia PS5 */
-#progress-card,#media-progress{position:absolute;right:52px;bottom:34px;width:300px;padding:16px 20px;
+#progress-card,#media-progress{position:absolute;right:60px;bottom:96px;width:298px;padding:15px 20px;
   border-radius:8px;background:rgba(8,12,20,.78);backdrop-filter:blur(14px);
   box-shadow:0 14px 36px rgba(0,0,0,.5)}
 #progress-card .pc-head,#media-progress .pc-head{display:flex;justify-content:space-between;gap:18px}
@@ -594,13 +597,13 @@ body[data-zone="activities"] .activity.focused{transform:translateY(-4px) scale(
 body[data-selection="explore"] #progress-card,body[data-selection="library"] #progress-card,
 body[data-selection="store"] #progress-card{display:none}
 #media-cards{max-width:940px}
-.media-card{width:218px}
+.media-card{width:186px}
 
 /* ===== Welcome con widgets (como PS5) ===== */
 .welcome-tile{background:linear-gradient(150deg,#123a8f,#071a4d)}
 .welcome-shapes{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-size:17px;line-height:1.15;color:#fff}
 .tile.sel .welcome-shapes{font-size:27px;gap:4px 12px}
-#welcome{position:absolute;left:52px;right:52px;top:286px;bottom:26px;display:none;z-index:1}
+#welcome{position:absolute;left:112px;right:60px;top:268px;bottom:22px;display:none;z-index:1}
 body[data-tab="games"][data-selection="welcome"] #welcome{display:block;animation:rise .5s both cubic-bezier(.2,.8,.2,1)}
 body[data-tab="games"][data-selection="welcome"] #hero{display:none}
 #welcome-widgets{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;height:100%}
