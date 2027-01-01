@@ -323,23 +323,31 @@
 
   // ---------- Media (como PS5) ----------
   const MEDIA_APPS = [
-    { id: 'youtube', name: 'YouTube', glyph: '▶', desc: 'Versión de TV, como en consola: navega con mando o teclado y mantén ○ para volver.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
-    { id: 'netflix', name: 'Netflix', glyph: 'N', desc: 'Series y películas a pantalla completa, con mando adaptado: mantén ○ para volver.', colors: ['#b00610', '#3d050a', '#0d0203'] },
-    { id: 'disney', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars a pantalla completa, con mando adaptado.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
-    { id: 'prime', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon a pantalla completa, con mando adaptado.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
-    { id: 'max', name: 'Max', glyph: 'M', desc: 'HBO, Warner y DC a pantalla completa, con mando adaptado.', colors: ['#002be7', '#00125c', '#01041c'] },
-    { id: 'spotify', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas a pantalla completa, con mando adaptado.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
-    { id: 'twitch', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos a pantalla completa, con mando adaptado.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
-    { id: 'crunchyroll', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming a pantalla completa, con mando adaptado.', colors: ['#f47521', '#8a3d08', '#180b02'] },
-    { id: 'videos', name: 'Videos', glyph: '▣', desc: 'Los videos guardados en esta PC.', colors: ['#5668d8', '#173d66', '#070a14'], folder: 'videos' },
-    { id: 'music', name: 'Música', glyph: '♪', desc: 'La música guardada en esta PC.', colors: ['#c2187a', '#5c0d3d', '#14040d'], folder: 'music' },
-    { id: 'pictures', name: 'Capturas y fotos', glyph: '▦', desc: 'Tus capturas e imágenes.', colors: ['#0e9f8a', '#075c50', '#02140f'], folder: 'pictures' }
+    { id: 'youtube', image: 'assets/media/youtube.svg', backdrop: 'assets/media/youtube-backdrop.svg', name: 'YouTube', glyph: '▶', desc: 'Versión de TV, como en consola: navega con mando o teclado y mantén ○ para volver.', colors: ['#c81e1e', '#5c0d0d', '#120505'] },
+    { id: 'netflix', image: 'assets/media/netflix.svg', backdrop: 'assets/media/netflix-backdrop.svg', name: 'Netflix', glyph: 'N', desc: 'Series y películas a pantalla completa, con mando adaptado: mantén ○ para volver.', colors: ['#b00610', '#3d050a', '#0d0203'] },
+    { id: 'disney', image: 'assets/media/disney.svg', backdrop: 'assets/media/disney-backdrop.svg', name: 'Disney+', glyph: 'D+', desc: 'Disney, Pixar, Marvel y Star Wars a pantalla completa, con mando adaptado.', colors: ['#1d3fae', '#0d1e5c', '#040818'] },
+    { id: 'prime', image: 'assets/media/prime.svg', backdrop: 'assets/media/prime-backdrop.svg', name: 'Prime Video', glyph: 'P', desc: 'Películas y series de Amazon a pantalla completa, con mando adaptado.', colors: ['#146eb4', '#0a3a5c', '#03121e'] },
+    { id: 'max', image: 'assets/media/max.svg', backdrop: 'assets/media/max-backdrop.svg', name: 'Max', glyph: 'M', desc: 'HBO, Warner y DC a pantalla completa, con mando adaptado.', colors: ['#002be7', '#00125c', '#01041c'] },
+    { id: 'spotify', image: 'assets/media/spotify.svg', backdrop: 'assets/media/spotify-backdrop.svg', name: 'Spotify', glyph: '♫', desc: 'Tu música y tus listas a pantalla completa, con mando adaptado.', colors: ['#1db954', '#0d5c2a', '#03150a'] },
+    { id: 'twitch', image: 'assets/media/twitch.svg', backdrop: 'assets/media/twitch-backdrop.svg', name: 'Twitch', glyph: 'T', desc: 'Directos de videojuegos a pantalla completa, con mando adaptado.', colors: ['#772ce8', '#3d1478', '#0e0518'] },
+    { id: 'crunchyroll', image: 'assets/media/crunchyroll.svg', backdrop: 'assets/media/crunchyroll-backdrop.svg', name: 'Crunchyroll', glyph: 'C', desc: 'Anime en streaming a pantalla completa, con mando adaptado.', colors: ['#f47521', '#8a3d08', '#180b02'] },
+    { id: 'videos', image: 'assets/media/videos.svg', backdrop: 'assets/media/videos-backdrop.svg', name: 'Videos', glyph: '▣', desc: 'Los videos guardados en esta PC.', colors: ['#5668d8', '#173d66', '#070a14'], folder: 'videos' },
+    { id: 'music', image: 'assets/media/music.svg', backdrop: 'assets/media/music-backdrop.svg', name: 'Música', glyph: '♪', desc: 'La música guardada en esta PC.', colors: ['#c2187a', '#5c0d3d', '#14040d'], folder: 'music' },
+    { id: 'pictures', image: 'assets/media/pictures.svg', backdrop: 'assets/media/pictures-backdrop.svg', name: 'Capturas y fotos', glyph: '▦', desc: 'Tus capturas e imágenes.', colors: ['#0e9f8a', '#075c50', '#02140f'], folder: 'pictures' }
   ];
   const mediaRow = $('#media-row');
+  function mediaImage(app, className) {
+    const img = el('img', className);
+    img.src = app.image;
+    img.alt = '';
+    img.draggable = false;
+    img.addEventListener('error', () => img.remove(), { once: true });
+    return img;
+  }
   const mediaTiles = MEDIA_APPS.map((app, i) => {
     const t = el('div', 'tile media-tile');
     t.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
-    t.append(el('span', 'media-glyph', app.glyph), makeName(app.name, 'Media'));
+    t.append(mediaImage(app, 'media-image'), makeName(app.name, 'Media'));
     t.addEventListener('click', () => {
       if (tab !== 'media') return;
       if (mediaIdx === i && zone === 'media-row') activateMedia();
@@ -375,7 +383,9 @@
     // Igual que en Games: nombre a la derecha del seleccionado, bajo los demás iconos.
     mediaTiles.forEach((t, i) => t.classList.toggle('sel', i === mediaIdx));
     mediaRow.style.transform = `translateX(${-Math.max(0, mediaIdx - 1) * 96}px)`;
-    setBackground(`radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
+    setBackground(app.backdrop
+      ? `linear-gradient(90deg, rgba(3,5,10,.58), rgba(3,5,10,.08) 58%, rgba(3,5,10,.34)), url("${app.backdrop}") center/cover no-repeat, linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`
+      : `radial-gradient(ellipse 55% 65% at 78% 45%, color-mix(in srgb, ${app.colors[0]} 72%, transparent), transparent 72%), linear-gradient(145deg, ${app.colors[1]}, ${app.colors[2]})`);
     $('#media-title').textContent = app.name;
     $('#media-title').classList.toggle('long', app.name.length > 14);
     $('#media-desc').textContent = app.folder && mediaCounts[app.folder] != null
@@ -394,6 +404,8 @@
     box.replaceChildren();
     cards.forEach(([kicker, title, sub, action], i) => {
       const card = el('button', 'media-card' + (zone === 'media-cards' && i === mediaCardIdx ? ' focused' : ''));
+      const cardApp = MEDIA_APPS.find(a => a.name.startsWith(kicker));
+      if (cardApp) card.style.backgroundImage = `linear-gradient(90deg, rgba(8,10,16,.9), rgba(8,10,16,.58)), url("${cardApp.backdrop}")`;
       card.append(el('div', 'a-kicker', kicker), el('div', 'a-title', title),
         el('div', 'a-sub', sub), el('span', 'a-go', '›'));
       card.addEventListener('click', () => { mediaCardIdx = i; zone = 'media-cards'; action(); });
@@ -1753,7 +1765,7 @@
       const cardBtn = el('button', 'search-card-item');
       const art = el('span', 'search-art app');
       art.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
-      art.append(el('span', 'search-glyph', app.glyph));
+      art.append(mediaImage(app, 'search-media-image'));
       const text = el('span', 'search-text');
       text.append(el('div', 's-title', app.name), el('div', 's-meta', 'App de media'));
       cardBtn.append(art, text);
@@ -2313,8 +2325,9 @@
     grid.replaceChildren();
     MEDIA_APPS.forEach(app => {
       const b = el('button', 'all-app');
-      const tile = el('span', 'all-app-tile', app.glyph);
+      const tile = el('span', 'all-app-tile');
       tile.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
+      tile.append(mediaImage(app, 'all-app-image'));
       b.append(tile, el('span', 'all-app-name', app.name));
       b.addEventListener('click', () => openMediaApp(app));
       grid.append(b);
