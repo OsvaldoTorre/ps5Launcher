@@ -1,20 +1,60 @@
 // Puente de mando para apps de media de TV/consola.
-// Cruceta/stick izquierdo: foco espacial. Stick derecho: cursor virtual
-// tipo consola. A acepta/clic, B atrás, mantener B deja la app en
-// segundo plano (la música sigue) y vuelve al launcher, botón guía
-// abre la superposición multitarea, LB/RB desplaza páginas,
-// Y busca/escribe, X reproduce o pausa.
+// Cruceta/stick izquierdo: foco preciso por secciones (abajo/arriba a
+// fondo = desplazamiento vertical suave del contenedor real de la app).
+// Stick derecho: cursor virtual tipo consola con imán a los elementos.
+// A acepta/reproduce, B atrás, mantener B deja la app en segundo plano
+// (la música sigue) y vuelve al launcher, botón guía abre la
+// superposición multitarea, LB/RB desplaza páginas dentro del
+// contenedor de la app, LT/RT anterior/siguiente, Y busca/escribe,
+// X reproduce o pausa. Con mando el cursor del mouse se oculta, como
+// en la interfaz del launcher; reaparece al mover el mouse.
 const { ipcRenderer } = require('electron');
 
 const isYouTubeTv = /(^|\.)youtube\.com$/.test(location.hostname)
   || location.hostname === 'accounts.google.com';
+const isSpotify = /(^|\.)spotify\.com$/.test(location.hostname);
 const held = {};
 let acceptDown = false, backSince = 0, backClosed = false;
 let cursor = null, cursorX = innerWidth / 2, cursorY = innerHeight / 2;
-let cursorVisibleUntil = 0, cursorMode = false;
+let cursorVisibleUntil = 0, cursorMode = false, cursorSnap = null;
 let outlined = null, osk = null, oskTarget = null, oskIdx = 11;
+let padMode = false, lastMouseX = -1, lastMouseY = -1;
+let scrollHoldSince = 0, lastScrollFocus = 0;
+// Con la superposición abierta (o la app en segundo plano) el mando
+// solo controla la superposición: esta app no se mueve detrás.
+let suspended = false;
+ipcRenderer.on('media:suspend', (_e, on) => {
+  suspended = !!on;
+  Object.keys(held).forEach(k => delete held[k]);
+  acceptDown = false; backSince = 0;
+});
 
 function send(action) { ipcRenderer.send('media:gamepad', action); }
+
+// Igual que en el launcher: con mando no se ve el cursor del mouse;
+// al mover el mouse de verdad, reaparece y se apaga el cursor virtual.
+function setPadMode(on) {
+  if (padMode === on) return;
+  padMode = on;
+  document.documentElement?.classList.toggle('ps5-pad-active', on);
+  if (!on) { cursorMode = false; cursorVisibleUntil = 0; cursorSnap = null; paintCursor(); }
+}
+const padStyle = document.createElement('style');
+padStyle.textContent = 'html.ps5-pad-active, html.ps5-pad-active * { cursor: none !important; }';
+// El preload corre antes de que exista el documento: se inserta al cargar.
+function installPadStyle() {
+  if (!padStyle.isConnected) (document.head || document.documentElement)?.appendChild(padStyle);
+  if (padMode) document.documentElement?.classList.add('ps5-pad-active');
+}
+if (document.documentElement) installPadStyle();
+window.addEventListener('DOMContentLoaded', installPadStyle);
+window.addEventListener('mousemove', e => {
+  if (!e.isTrusted) return;
+  const moved = Math.abs(e.clientX - lastMouseX) + Math.abs(e.clientY - lastMouseY);
+  lastMouseX = e.clientX; lastMouseY = e.clientY;
+  if (moved > 2) setPadMode(false);
+}, true);
+window.addEventListener('mousedown', e => { if (e.isTrusted) setPadMode(false); }, true);
 
 function ensureCursor() {
   if (cursor || !document.body) return cursor;
@@ -32,39 +72,181 @@ function paintCursor() {
   node.style.transform = `translate(${cursorX}px, ${cursorY}px)`;
   node.style.opacity = performance.now() < cursorVisibleUntil ? '1' : '0';
 }
+const CLICKABLE = 'a[href],button,input,select,textarea,[role="button"],[role="link"],'
+  + '[role="menuitem"],[role="tab"],[role="row"],[data-testid="tracklist-row"]';
 function moveCursor(dx, dy) {
-  cursorX = Math.max(0, Math.min(innerWidth - 4, cursorX + dx));
-  cursorY = Math.max(0, Math.min(innerHeight - 4, cursorY + dy));
+  // YouTube TV ya es compatible con mando nativo: sin cursor virtual
+  // ni foco adaptado ahí dentro.
+  if (isYouTubeTv) return;
+  // Imán: cerca de un elemento el cursor se pega a su centro y frena,
+  // para no pasarse de largo entre secciones como antes.
+  let nx = cursorX + dx, ny = cursorY + dy;
+  cursorSnap = null;
+  let bestDist = 110;
+  for (const elm of focusables()) {
+    const r = elm.getBoundingClientRect();
+    if (r.width > innerWidth * .92 && r.height > innerHeight * .6) continue;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const dist = Math.hypot(cx - nx, cy - ny);
+    const inside = nx >= r.left - 14 && nx <= r.right + 14 && ny >= r.top - 14 && ny <= r.bottom + 14;
+    if ((inside || dist < bestDist) && dist < bestDist + 60) {
+      if (inside || dist < bestDist) { bestDist = Math.min(bestDist, dist); cursorSnap = elm; }
+    }
+  }
+  if (cursorSnap) {
+    const r = cursorSnap.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const pull = Math.hypot(cx - nx, cy - ny) < 46 ? .55 : .3;
+    nx += (cx - nx) * pull;
+    ny += (cy - ny) * pull;
+    if (Math.hypot(cx - nx, cy - ny) < 7) { nx = cx; ny = cy; }
+    markFocus(cursorSnap);
+  }
+  cursorX = Math.max(0, Math.min(innerWidth - 4, nx));
+  cursorY = Math.max(0, Math.min(innerHeight - 4, ny));
   cursorVisibleUntil = performance.now() + 4500;
   cursorMode = true;
   paintCursor();
-  const target = document.elementFromPoint(cursorX, cursorY);
-  const clickable = target?.closest?.('a[href],button,input,select,textarea,[role="button"],[role="link"],[tabindex]');
-  if (clickable) markFocus(clickable);
+  // En el borde, el contenido se desplaza con el cursor, como en consola.
+  const scroller = scrollContainer();
+  if (cursorY > innerHeight - 26) scroller.scrollTop += 16;
+  else if (cursorY < 26) scroller.scrollTop -= 16;
 }
-function clickCursor() {
-  const target = document.elementFromPoint(cursorX, cursorY);
-  if (!target) return false;
-  const clickable = target.closest?.('a[href],button,input,select,textarea,[role="button"],[role="link"],[tabindex]') || target;
-  clickable.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: cursorX, clientY: cursorY }));
-  clickable.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: cursorX, clientY: cursorY }));
-  if (clickable.tagName === 'INPUT' || clickable.tagName === 'TEXTAREA' || clickable.isContentEditable) {
-    clickable.focus();
-    openOsk(clickable);
-  } else clickable.click?.();
+function fireClick(elm, x, y) {
+  const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 };
+  elm.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  elm.dispatchEvent(new MouseEvent('mousedown', opts));
+  elm.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  elm.dispatchEvent(new MouseEvent('mouseup', opts));
+  elm.click?.();
+}
+const PLAY_LABEL = /^(play|reproducir|escuchar|listen)\b/i;
+function playButtonInside(elm) {
+  if (!elm?.querySelectorAll) return null;
+  return [...elm.querySelectorAll('button,[role="button"]')].find(b => {
+    const label = b.getAttribute('aria-label') || b.title || '';
+    return PLAY_LABEL.test(label.trim()) || b.dataset.testid === 'play-button';
+  }) || null;
+}
+function activate(elm) {
+  if (!elm) return false;
+  if (elm.tagName === 'INPUT' || elm.tagName === 'TEXTAREA' || elm.isContentEditable) {
+    elm.focus(); openOsk(elm); return true;
+  }
+  const r = elm.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  // Filas de canciones (Spotify) y tarjetas: un clic solo selecciona;
+  // hay que tocar su botón de reproducir o hacer doble clic en la fila.
+  const isRow = elm.matches?.('[role="row"],[data-testid="tracklist-row"]');
+  const play = isRow || (elm.tagName !== 'BUTTON' && elm.tagName !== 'A') ? playButtonInside(elm) : null;
+  if (play && play !== elm) {
+    const pr = play.getBoundingClientRect();
+    fireClick(play, pr.left + pr.width / 2, pr.top + pr.height / 2);
+    return true;
+  }
+  fireClick(elm, x, y);
+  if (isRow) {
+    fireClick(elm, x, y);
+    elm.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: x, clientY: y }));
+  }
   return true;
 }
+function clickCursor() {
+  const target = cursorSnap && document.contains(cursorSnap) ? cursorSnap
+    : document.elementFromPoint(cursorX, cursorY);
+  if (!target) return false;
+  const clickable = target.closest?.(CLICKABLE) || target;
+  return activate(clickable);
+}
+function playbackAction(kind) {
+  // Spotify y similares: sus botones oficiales de reproducción.
+  const sels = {
+    toggle: '[data-testid="control-button-playpause"]',
+    next: '[data-testid="control-button-skip-forward"]',
+    prev: '[data-testid="control-button-skip-back"]'
+  };
+  const btn = document.querySelector(sels[kind]);
+  if (btn) { btn.click(); return true; }
+  const media = document.querySelector('video, audio');
+  if (kind === 'toggle') {
+    if (media) { media.paused ? media.play().catch(() => {}) : media.pause(); return true; }
+    send('Space'); return true;
+  }
+  if (media && Number.isFinite(media.duration)) {
+    media.currentTime = Math.max(0, Math.min(media.duration,
+      media.currentTime + (kind === 'next' ? 10 : -10)));
+    return true;
+  }
+  return false;
+}
 
+function isPlayControl(elm) {
+  const label = (elm.getAttribute?.('aria-label') || elm.title || '').trim();
+  return PLAY_LABEL.test(label) || elm.dataset?.testid === 'play-button'
+    || elm.dataset?.testid === 'control-button-playpause';
+}
 function focusables() {
-  const sel = 'a[href],button,input,select,textarea,video,[tabindex],[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="option"]';
-  return [...document.querySelectorAll(sel)].filter(elm => {
-    if (elm.disabled || elm.tabIndex < 0 || elm.id === 'ps5-virtual-cursor') return false;
+  const sel = 'a[href],button,input,select,textarea,video,[tabindex],[role="button"],[role="link"],'
+    + '[role="menuitem"],[role="tab"],[role="option"],[role="row"],[data-testid="tracklist-row"]';
+  const found = [...document.querySelectorAll(sel)].filter(elm => {
+    if (elm.disabled || elm.id === 'ps5-virtual-cursor') return false;
+    if (elm.tabIndex < 0 && !elm.matches('[role="row"],[data-testid="tracklist-row"]')) return false;
+    if (elm.closest('[aria-hidden="true"],[inert]')) return false;
     const r = elm.getBoundingClientRect();
     if (r.width < 8 || r.height < 8) return false;
-    if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return false;
+    if (r.bottom < -4 || r.top > innerHeight + 4 || r.right < -4 || r.left > innerWidth + 4) return false;
     const style = getComputedStyle(elm);
-    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0;
+    if (style.visibility === 'hidden' || style.display === 'none') return false;
+    // Los botones de reproducir de Spotify/tarjetas viven ocultos hasta
+    // pasar el mouse (opacity 0): con mando deben poder enfocarse igual.
+    if (Number(style.opacity) === 0 && !isPlayControl(elm)) return false;
+    return true;
   });
+  // Sin duplicados anidados del mismo tamaño (tarjeta + enlace interno):
+  // se queda el elemento interior, que es el que actúa.
+  return found.filter(elm => !found.some(other => other !== elm && elm.contains(other)
+    && Math.abs(other.getBoundingClientRect().width - elm.getBoundingClientRect().width) < 6
+    && Math.abs(other.getBoundingClientRect().height - elm.getBoundingClientRect().height) < 6));
+}
+function sectionOf(elm) {
+  return elm.closest('nav,aside,header,footer,main,[role="navigation"],[role="main"],'
+    + '[role="banner"],[role="contentinfo"],[data-testid="root"] > div') || document.body;
+}
+function scrollContainer() {
+  // Spotify, Netflix y compañía desplazan un div interno, no la ventana:
+  // hay que desplazar ese contenedor o el stick no mueve nada.
+  let node = outlined || document.activeElement;
+  while (node && node !== document.body) {
+    if (node.scrollHeight > node.clientHeight + 24) {
+      const oy = getComputedStyle(node).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return node;
+    }
+    node = node.parentElement;
+  }
+  const main = document.querySelector('main,[role="main"]');
+  const candidates = [main, ...document.querySelectorAll('div')].filter(Boolean);
+  let best = document.scrollingElement || document.documentElement, bestArea = 0;
+  for (const elm of candidates) {
+    if (elm.scrollHeight <= elm.clientHeight + 24) continue;
+    const oy = getComputedStyle(elm).overflowY;
+    if (oy !== 'auto' && oy !== 'scroll') continue;
+    const r = elm.getBoundingClientRect();
+    const area = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0))
+      * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+    if (area > bestArea) { bestArea = area; best = elm; }
+  }
+  return best;
+}
+function pageScroll(dirSign) {
+  const scroller = scrollContainer();
+  scroller.scrollTop += dirSign * scroller.clientHeight * .82;
+  // Tras desplazar, el foco cae en el primer elemento visible de esa zona.
+  setTimeout(() => {
+    const items = focusables().filter(elm => sectionOf(elm) === sectionOf(scroller === document.scrollingElement ? document.body : scroller)
+      || scroller.contains(elm));
+    const target = items.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    if (target) focusElm(target, false);
+  }, 60);
 }
 function markFocus(elm) {
   if (outlined && outlined !== elm) {
@@ -80,10 +262,10 @@ function markFocus(elm) {
     elm.style.boxShadow = '0 0 0 6px rgba(43,91,255,.45)';
   }
 }
-function focusElm(elm) {
+function focusElm(elm, scroll = true) {
   if (!elm) return;
   elm.focus({ preventScroll: true });
-  elm.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' });
+  if (scroll) elm.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
   markFocus(elm);
   const r = elm.getBoundingClientRect();
   cursorX = Math.max(0, Math.min(innerWidth - 4, r.left + r.width / 2));
@@ -94,23 +276,80 @@ function spatialMove(dir) {
   if (!items.length) return false;
   const current = items.includes(document.activeElement) ? document.activeElement
     : items.includes(outlined) ? outlined : null;
-  if (!current) { focusElm(items[0]); return true; }
-  const c = current.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+  if (!current) {
+    // Primer foco: el contenido principal, no el primer enlace del menú.
+    const main = items.find(elm => elm.closest('main,[role="main"]')) || items[0];
+    focusElm(main); return true;
+  }
+  const c = current.getBoundingClientRect();
+  const cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+  const section = sectionOf(current);
   let best = null, bestScore = Infinity;
   for (const elm of items) {
-    if (elm === current) continue;
+    if (elm === current || current.contains(elm) || elm.contains(current)) continue;
     const r = elm.getBoundingClientRect();
-    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
-    const primary = dir === 'Right' ? dx : dir === 'Left' ? -dx : dir === 'Down' ? dy : -dy;
-    if (primary <= 2) continue;
-    const secondary = dir === 'Left' || dir === 'Right' ? Math.abs(dy) : Math.abs(dx);
-    const score = primary + secondary * 2.3;
+    const ex = r.left + r.width / 2, ey = r.top + r.height / 2;
+    // Distancia borde a borde en la dirección pedida, no centro a centro:
+    // así bajar va al elemento de abajo aunque sea ancho o esté corrido.
+    let gap, misalign, overlap;
+    if (dir === 'Down' || dir === 'Up') {
+      gap = dir === 'Down' ? r.top - c.bottom : c.top - r.bottom;
+      overlap = Math.min(c.right, r.right) - Math.max(c.left, r.left);
+      misalign = overlap > 0 ? 0 : Math.abs(ex - cx);
+      if (gap < -Math.min(c.height, r.height) * .45) continue;
+    } else {
+      gap = dir === 'Right' ? r.left - c.right : c.left - r.right;
+      overlap = Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top);
+      misalign = overlap > 0 ? 0 : Math.abs(ey - cy);
+      if (gap < -Math.min(c.width, r.width) * .45) continue;
+    }
+    const primary = Math.max(0, gap);
+    // Cono de dirección: nada de saltos diagonales a otra sección lejana
+    // si hay algo alineado; cambiar de sección cuesta, pero se permite
+    // (menú lateral ↔ contenido) cuando es el camino natural.
+    let score = primary + misalign * 3.2;
+    if (overlap > 0) score -= Math.min(overlap, 220) * .35;
+    if (sectionOf(elm) !== section) score += 260;
+    if (isPlayControl(elm) && !isPlayControl(current)) score += 40;
     if (score < bestScore) { bestScore = score; best = elm; }
   }
   if (best) focusElm(best);
-  else window.scrollBy({ top: dir === 'Down' ? innerHeight * .72 : dir === 'Up' ? -innerHeight * .72 : 0,
-    left: dir === 'Right' ? innerWidth * .72 : dir === 'Left' ? -innerWidth * .72 : 0, behavior: 'auto' });
+  else if (dir === 'Down' || dir === 'Up') {
+    // Sin elemento en esa dirección: desplaza el contenedor real y
+    // enfoca lo que aparezca, en vez de quedarse trabado.
+    const scroller = scrollContainer();
+    const before = scroller.scrollTop;
+    scroller.scrollTop += (dir === 'Down' ? 1 : -1) * scroller.clientHeight * .6;
+    if (scroller.scrollTop !== before) setTimeout(() => {
+      const next = focusables().filter(elm => elm !== current);
+      if (next.length) focusElm(next.sort((a, b) =>
+        Math.abs(a.getBoundingClientRect().top - innerHeight / 2)
+        - Math.abs(b.getBoundingClientRect().top - innerHeight / 2))[0], false);
+    }, 60);
+  }
   return true;
+}
+function smoothScrollStick(amount) {
+  // Stick izquierdo a fondo en vertical: desplazamiento suave del
+  // contenedor de la app; el foco sigue al elemento cercano al centro.
+  const scroller = scrollContainer();
+  scroller.scrollTop += amount;
+  const now = performance.now();
+  if (now - lastScrollFocus < 140) return;
+  lastScrollFocus = now;
+  const anchorX = outlined ? outlined.getBoundingClientRect().left
+    + outlined.getBoundingClientRect().width / 2 : innerWidth / 2;
+  const items = focusables();
+  if (!items.length) return;
+  const target = items.sort((a, b) => {
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    const da = Math.abs(ra.top + ra.height / 2 - innerHeight / 2)
+      + Math.abs(ra.left + ra.width / 2 - anchorX) * .4;
+    const db = Math.abs(rb.top + rb.height / 2 - innerHeight / 2)
+      + Math.abs(rb.left + rb.width / 2 - anchorX) * .4;
+    return da - db;
+  })[0];
+  if (target && target !== outlined) focusElm(target, false);
 }
 
 // Teclado en pantalla dentro de la app web para buscar con mando.
@@ -217,43 +456,63 @@ function acceptAction() {
     openOsk(active); return;
   }
   if (isYouTubeTv) send('Return');
-  else if (active && active !== document.body) active.click?.();
+  else if (outlined && document.contains(outlined)) activate(outlined);
+  else if (active && active !== document.body) activate(active);
   else focusElm(focusables()[0]);
 }
 
-function pulse(key, down, fn, repeat = true) {
+function pulse(key, down, fn, repeat = true, strength = 1) {
   const now = performance.now();
   if (down && !held[key]) { held[key] = { since: now, last: now }; fn(); }
-  else if (down && repeat && now - held[key].since > 420 && now - held[key].last > 125) {
-    held[key].last = now; fn();
+  else if (down && repeat && now - held[key].since > 380) {
+    // Repetir más rápido cuanto más se empuja el stick o más se sostiene.
+    const heldMs = now - held[key].since;
+    const interval = Math.max(48, 150 - strength * 62 - Math.min(40, heldMs / 45));
+    if (now - held[key].last > interval) { held[key].last = now; fn(); }
   } else if (!down) delete held[key];
 }
 function poll() {
   const pad = [...(navigator.getGamepads?.() || [])].find(p => p && p.connected);
-  if (pad) {
+  if (pad && !suspended && document.hasFocus()) {
     const now = performance.now();
     const b = i => !!pad.buttons[i]?.pressed;
     const axis = i => Number.isFinite(pad.axes?.[i]) ? pad.axes[i] : 0;
-    // Stick derecho: cursor virtual con aceleración suave.
+    const anyButton = pad.buttons.some(btn => btn.pressed);
+    const anyAxis = [0, 1, 2, 3].some(i => Math.abs(axis(i)) > .22);
+    if (anyButton || anyAxis) setPadMode(true);
+    // Stick derecho: cursor virtual preciso con imán (moveCursor).
+    // Inclinación leve = lento y fino; a fondo = rápido.
     const rx = axis(2), ry = axis(3);
-    if (Math.abs(rx) > .16 || Math.abs(ry) > .16)
-      moveCursor(rx * Math.abs(rx) * 24, ry * Math.abs(ry) * 24);
-    else paintCursor();
-    pulse('Left', b(14) || axis(0) < -.5, () => directionAction('Left'));
-    pulse('Right', b(15) || axis(0) > .5, () => directionAction('Right'));
-    pulse('Up', b(12) || axis(1) < -.5, () => directionAction('Up'));
-    pulse('Down', b(13) || axis(1) > .5, () => directionAction('Down'));
-    pulse('lb', b(4), () => { if (!osk) { window.scrollBy({ top: -innerHeight * .8 }); send('PageUp'); } }, false);
-    pulse('rb', b(5), () => { if (!osk) { window.scrollBy({ top: innerHeight * .8 }); send('PageDown'); } }, false);
+    if (Math.abs(rx) > .14 || Math.abs(ry) > .14) {
+      const speed = cursorSnap ? 9 : 17;
+      moveCursor(rx * Math.abs(rx) * speed, ry * Math.abs(ry) * speed);
+    } else paintCursor();
+    // Stick izquierdo: foco por secciones. Eje dominante para que un
+    // empuje diagonal no dispare dos direcciones a la vez.
+    const lx = axis(0), ly = axis(1);
+    const horiz = Math.abs(lx) > .42 && Math.abs(lx) >= Math.abs(ly) * .8;
+    const vert = Math.abs(ly) > .42 && Math.abs(ly) > Math.abs(lx) * .8;
+    pulse('Left', b(14) || (horiz && lx < 0), () => directionAction('Left'), true, Math.abs(lx));
+    pulse('Right', b(15) || (horiz && lx > 0), () => directionAction('Right'), true, Math.abs(lx));
+    // Vertical a fondo y sostenido: desplazamiento suave del contenedor
+    // real de la app (Spotify/Netflix), con el foco siguiéndolo.
+    const deepScroll = !osk && !isYouTubeTv && Math.abs(ly) > .8 && Math.abs(ly) > Math.abs(lx);
+    if (deepScroll) {
+      if (!scrollHoldSince) scrollHoldSince = now;
+      if (now - scrollHoldSince > 320) smoothScrollStick(ly * Math.abs(ly) * 30);
+    } else scrollHoldSince = 0;
+    const vertFocus = vert && !(deepScroll && now - scrollHoldSince > 320);
+    pulse('Up', b(12) || (vertFocus && ly < 0), () => directionAction('Up'), true, Math.abs(ly));
+    pulse('Down', b(13) || (vertFocus && ly > 0), () => directionAction('Down'), true, Math.abs(ly));
+    pulse('lb', b(4), () => { if (!osk) { if (isYouTubeTv) send('PageUp'); else pageScroll(-1); } }, false);
+    pulse('rb', b(5), () => { if (!osk) { if (isYouTubeTv) send('PageDown'); else pageScroll(1); } }, false);
+    pulse('lt', b(6), () => { if (!osk) playbackAction('prev'); }, false);
+    pulse('rt', b(7), () => { if (!osk) playbackAction('next'); }, false);
     pulse('guide', b(16), () => send('guide'), false);
     pulse('y', b(3), () => { if (osk) pressOsk('⌫'); else focusSearch(); }, false);
     pulse('x', b(2), () => {
       if (osk) pressOsk('Espacio');
-      else {
-        const video = document.querySelector('video');
-        if (video) video.paused ? video.play().catch(() => {}) : video.pause();
-        else send('Space');
-      }
+      else playbackAction('toggle');
     }, false);
     const accept = b(0);
     if (accept && !acceptDown) acceptAction();
@@ -278,6 +537,7 @@ function poll() {
 requestAnimationFrame(poll);
 
 window.addEventListener('keydown', e => {
+  if (suspended || !document.hasFocus()) return;
   const dir = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' }[e.key];
   const active = document.activeElement;
   const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
@@ -292,7 +552,7 @@ window.addEventListener('keydown', e => {
     if (spatialMove(dir)) { e.preventDefault(); e.stopPropagation(); }
   } else if (e.key === 'Enter' && active && active !== document.body && !typing) {
     if (active.tagName === 'A' || active.tagName === 'BUTTON' || active.getAttribute('role')) {
-      e.preventDefault(); active.click();
+      e.preventDefault(); activate(active);
     }
   }
 }, true);
@@ -312,10 +572,16 @@ window.addEventListener('DOMContentLoaded', () => {
         text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.65) !important; }`;
     document.head.appendChild(style);
   } else {
-    setTimeout(() => { if (!focusables().includes(document.activeElement)) focusElm(focusables()[0]); }, 1000);
+    setTimeout(() => {
+      if (focusables().includes(document.activeElement)) return;
+      const items = focusables();
+      focusElm(items.find(elm => elm.closest('main,[role="main"]')) || items[0]);
+    }, 1000);
   }
   const hint = document.createElement('div');
-  hint.textContent = 'Stick derecho: cursor · ○ atrás · Mantén ○: segundo plano · Guía: superposición · Y buscar';
+  hint.textContent = isYouTubeTv
+    ? '○ volver · Mantén ○: segundo plano · Guía: superposición'
+    : 'Stick izq.: foco y desplazamiento · Stick der.: cursor · A reproducir · X pausa · ○ atrás · Mantén ○: segundo plano';
   hint.style.cssText = 'position:fixed;left:28px;bottom:24px;z-index:2147483645;'
     + 'background:rgba(10,12,20,.58);backdrop-filter:blur(12px);color:#fff;'
     + 'font:500 14px system-ui,sans-serif;padding:9px 16px;border-radius:999px;'

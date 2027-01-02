@@ -30,6 +30,12 @@
   .card .sub{margin-top:6px;font-size:13px;font-weight:300;color:rgba(255,255,255,.74);line-height:1.4}
   .card.focused{transform:translateY(-4px) scale(1.03);background:rgba(38,42,56,.97);
     box-shadow:0 0 0 2px #fff,0 16px 40px rgba(0,0,0,.55)}
+  .card.art{background-size:cover;background-position:center}
+  .app-head{display:flex;align-items:center;gap:14px}
+  .app-icon{width:58px;height:58px;flex:none;border-radius:15px;object-fit:cover;
+    box-shadow:0 10px 24px rgba(0,0,0,.55),inset 0 0 0 1px rgba(255,255,255,.18)}
+  .app-head .kicker{margin:0}
+  .app-head .title{margin-top:3px}
   .card .badge{display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;
     background:rgba(29,185,84,.22);color:#7be495;font-size:12px;font-weight:600;letter-spacing:.4px}
   .card .badge.paused{background:rgba(255,255,255,.14);color:rgba(255,255,255,.8)}
@@ -50,6 +56,8 @@
     border:0;border-radius:14px;background:transparent;color:#fff;font:inherit;cursor:pointer;
     transition:transform .18s,background .18s,box-shadow .18s}
   .icon .glyph{font-size:25px;line-height:1}
+  .icon img.glyph{width:34px;height:34px;border-radius:9px;object-fit:cover;
+    box-shadow:0 8px 18px rgba(0,0,0,.5)}
   .icon .label{font-size:12px;font-weight:300;color:rgba(255,255,255,.8)}
   .icon.focused{background:rgba(255,255,255,.2);transform:translateY(-3px) scale(1.06);
     box-shadow:0 0 0 2px #fff,0 12px 30px rgba(0,0,0,.5)}
@@ -182,14 +190,29 @@
     cards.replaceChildren();
     const focus = [];
 
-    // Volver a lo que estabas (juego o app) sin cerrarlo.
-    const resume = el('button', 'card');
+    // Volver a lo que estabas (juego o app) sin cerrarlo, con su
+    // portada/icono, no puro texto.
+    const resume = el('button', 'card art');
     resume.dataset.key = 'resume';
     const resumeTitle = state.game && state.returnTo?.kind !== 'media'
       ? 'Volver a ' + state.game.title
       : fg ? 'Volver a ' + fg.name : 'Volver al launcher';
-    resume.append(el('div', 'kicker', 'Continuar'),
-      el('div', 'title', resumeTitle),
+    const resumeArt = state.game && state.returnTo?.kind !== 'media'
+      ? state.game.cover : fg?.backdrop;
+    const resumeIcon = state.game && state.returnTo?.kind !== 'media'
+      ? state.game.cover : fg?.icon;
+    if (resumeArt) resume.style.backgroundImage =
+      'linear-gradient(180deg,rgba(10,12,20,.42),rgba(10,12,20,.92) 78%),url("' + resumeArt + '")';
+    const resumeHead = el('div', 'app-head');
+    if (resumeIcon) {
+      const img = el('img', 'app-icon');
+      img.src = resumeIcon; img.alt = '';
+      resumeHead.append(img);
+    }
+    const resumeText = el('div');
+    resumeText.append(el('div', 'kicker', 'Continuar'), el('div', 'title', resumeTitle));
+    resumeHead.append(resumeText);
+    resume.append(resumeHead,
       el('div', 'sub', state.game
         ? 'El juego sigue abierto detrás; nada se cierra.'
         : 'Sigue donde ibas, sin cerrar nada.'));
@@ -199,10 +222,22 @@
 
     // Mini reproductor por cada app abierta (segundo plano primero).
     [...bg, ...(fg ? [fg] : [])].forEach(app => {
-      const card = el('div', 'card player');
+      const card = el('div', 'card player art');
+      if (app.backdrop) card.style.backgroundImage =
+        'linear-gradient(180deg,rgba(10,12,20,.38),rgba(10,12,20,.93) 80%),url("' + app.backdrop + '")';
       const playing = app.playback?.hasMedia && app.playback.paused === false;
       const paused = app.playback?.hasMedia && app.playback.paused === true;
-      card.append(el('div', 'kicker', app.name + (app.background ? ' · segundo plano' : '')));
+      const head = el('div', 'app-head');
+      if (app.icon) {
+        const img = el('img', 'app-icon');
+        img.src = app.icon; img.alt = app.name;
+        head.append(img);
+      }
+      const headText = el('div');
+      headText.append(el('div', 'kicker', app.name + (app.background ? ' · segundo plano' : '')),
+        el('div', 'title', app.name));
+      head.append(headText);
+      card.append(head);
       card.append(el('div', 'track',
         app.playback?.title || app.title || app.name));
       const badge = el('span', 'badge' + (playing ? '' : ' paused'),
@@ -250,14 +285,18 @@
     const icons = [
       ['⌂', 'Inicio', () => act('home')],
       ['▶', 'Media', () => act('media-home')],
-      ['♫', 'Spotify', () => act('open-media', 'spotify')],
-      ['▶', 'YouTube', () => act('open-media', 'youtube')],
+      ['assets/media/spotify.svg', 'Spotify', () => act('open-media', 'spotify')],
+      ['assets/media/youtube.svg', 'YouTube', () => act('open-media', 'youtube')],
       ['↩', 'Volver', () => act('resume')]
     ];
     icons.forEach(([glyph, label, fn]) => {
       const b = el('button', 'icon');
       b.dataset.key = 'bar:' + label;
-      b.append(el('span', 'glyph', glyph), el('span', 'label', label));
+      if (glyph.endsWith('.svg')) {
+        const img = el('img', 'glyph');
+        img.src = glyph; img.alt = '';
+        b.append(img, el('span', 'label', label));
+      } else b.append(el('span', 'glyph', glyph), el('span', 'label', label));
       b.setAttribute('aria-label', label);
       b.addEventListener('click', fn);
       bar.append(b);

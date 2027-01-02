@@ -3152,6 +3152,9 @@
     zone = 'row'; render();
   }
   addEventListener('keydown', e => {
+    // Superposición o app de Media encima: el teclado es de esa
+    // ventana y el fondo queda congelado.
+    if (!document.hasFocus() || document.hidden) return;
     if (bootActive()) return;
     const k = e.key;
     if (overlay === 'osk') {
@@ -3217,7 +3220,9 @@
   }
   (function poll() {
     const p = [...(navigator.getGamepads() || [])].find(gamepad => gamepad && gamepad.connected);
-    if (p && !bootActive()) {
+    // Con una app de Media o la superposición encima, el mando es de
+    // esa ventana: el launcher no se mueve detrás.
+    if (p && !bootActive() && document.hasFocus() && !document.hidden) {
       const b = i => !!p.buttons[i]?.pressed;
       const axis = i => Number.isFinite(p.axes?.[i]) ? p.axes[i] : 0;
       const active = p.buttons.some(x => x.pressed) || Math.abs(axis(0)) > .45 || Math.abs(axis(1)) > .45;

@@ -1,4 +1,6 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session, globalShortcut } = require('electron');
+// Electron de castLabs (ECS): trae Widevine, sin el cual Spotify,
+// Netflix y compañía no pueden reproducir su contenido protegido.
+const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session, globalShortcut, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -239,12 +241,27 @@ let overlayWin = null;
 let runningGame = null; // { id, title, pid, uri, startedAt }
 const mediaState = new Map(); // id -> { background, title }
 let overlayReturn = null; // { kind: 'media'|'game'|'launcher', id }
-
+// Icono oficial, portada y colores de cada app para que en la
+// superposición se vean como tarjetas, no como puro texto.
+const MEDIA_ART = {
+  youtube: ['youtube', '#c81e1e'], netflix: ['netflix', '#b00610'],
+  disney: ['disney', '#1d3fae'], prime: ['prime', '#146eb4'],
+  max: ['max', '#002be7'], spotify: ['spotify', '#1db954'],
+  twitch: ['twitch', '#772ce8'], crunchyroll: ['crunchyroll', '#f47521']
+};
+function mediaArt(id) {
+  const [icon, color] = MEDIA_ART[id] || ['tv', '#0ea5b7'];
+  return {
+    icon: 'assets/media/' + icon + '.svg',
+    backdrop: 'assets/media/' + icon + '-backdrop.svg',
+    color
+  };
+}
 function mediaAppList() {
   return [...mediaWins.entries()]
     .filter(([, w]) => w && !w.isDestroyed())
     .map(([id, w]) => ({
-      id, name: MEDIA_APPS[id]?.name || id,
+      id, name: MEDIA_APPS[id]?.name || id, ...mediaArt(id),
       background: !!mediaState.get(id)?.background,
       title: mediaState.get(id)?.title || w.getTitle() || '',
       audible: (() => { try { return w.webContents.isCurrentlyAudible(); } catch { return false; } })()
@@ -271,7 +288,7 @@ async function multitaskState() {
   const apps = mediaAppList();
   for (const a of apps) a.playback = await mediaPlayback(a.id);
   return {
-    game: runningGame ? { id: runningGame.id, title: runningGame.title, uri: !!runningGame.uri } : null,
+    game: runningGame ? { id: runningGame.id, title: runningGame.title, cover: runningGame.cover || '', uri: !!runningGame.uri } : null,
     apps,
     returnTo: overlayReturn,
     platform: process.platform
@@ -280,7 +297,7 @@ async function multitaskState() {
 function sendMultitaskState() {
   if (mainWin && !mainWin.isDestroyed())
     mainWin.webContents.send('multitask:changed', {
-      game: runningGame ? { id: runningGame.id, title: runningGame.title } : null,
+      game: runningGame ? { id: runningGame.id, title: runningGame.title, cover: runningGame.cover || '' } : null,
       apps: mediaAppList()
     });
 }
@@ -317,7 +334,25 @@ function createOverlayWindow() {
   overlayWin.on('closed', () => { overlayWin = null; });
   return overlayWin;
 }
+// Con la superposición abierta el mando solo la controla a ella:
+// las apps de Media quedan suspendidas y no se mueven detrás.
+function setMediaSuspended(id, on) {
+  const w = mediaWins.get(id);
+  if (w && !w.isDestroyed()) { try { w.webContents.send('media:suspend', !!on); } catch {} }
+}
+function suspendAllMedia(on) {
+  for (const id of mediaWins.keys()) setMediaSuspended(id, on);
+}
+// Fondo congelado con la superposición abierta: ni el launcher ni las
+// apps de Media reciben mando o teclado hasta cerrarla.
+function setBackgroundFocusable(focusable) {
+  try { if (mainWin && !mainWin.isDestroyed()) mainWin.setFocusable(focusable); } catch {}
+  for (const w of mediaWins.values())
+    try { if (!w.isDestroyed()) w.setFocusable(focusable); } catch {}
+}
 async function showOverlay(returnTo) {
+  suspendAllMedia(true);
+  setBackgroundFocusable(false);
   if (returnTo) overlayReturn = returnTo;
   else if (!overlayReturn) {
     const fg = mediaAppList().find(a => !a.background);
@@ -331,13 +366,19 @@ async function showOverlay(returnTo) {
   w.webContents.send('overlay:state', await multitaskState());
   w.show();
   w.focus();
+  w.webContents.focus();
 }
 function hideOverlay() {
   if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+  setBackgroundFocusable(true);
+  // Solo despierta la app que queda en primer plano; las de fondo no.
+  for (const [id, st] of mediaState) if (!st.background) setMediaSuspended(id, false);
 }
 function toggleOverlay(returnTo) {
   if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
-    hideOverlay();
+    suspendAllMedia(true);
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+    setBackgroundFocusable(true);
     resumeReturn();
   } else showOverlay(returnTo);
 }
@@ -353,9 +394,11 @@ function resumeReturn() {
     const w = mediaWins.get(r.id);
     if (w && !w.isDestroyed()) {
       mediaState.set(r.id, { ...mediaState.get(r.id), background: false });
+      suspendAllMedia(true); setMediaSuspended(r.id, false);
       w.show(); w.focus(); sendMultitaskState(); return;
     }
   }
+  suspendAllMedia(true);
   if (r?.kind === 'game' && runningGame) {
     // El juego sigue abierto detrás; solo se retira la superposición
     // y el launcher no se pone encima.
@@ -369,7 +412,9 @@ function sendMediaToBackground(id, { focusHome = true } = {}) {
   const w = mediaWins.get(id);
   if (!w || w.isDestroyed()) return false;
   mediaState.set(id, { ...mediaState.get(id), background: true, title: w.getTitle() || '' });
-  // No se cierra ni se pausa: la música sigue sonando en segundo plano.
+  // No se cierra ni se pausa: la música sigue sonando en segundo plano,
+  // pero el mando ya no la mueve.
+  setMediaSuspended(id, true);
   w.hide();
   sendMultitaskState();
   refreshGuideShortcuts();
@@ -833,7 +878,7 @@ ipcMain.handle('game:launch', async (e, id, ownerKey) => {
   if (uri) {
     if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(uri)) return { ok: false, error: 'Enlace no permitido.' };
     await shell.openExternal(uri); markPlayed(id);
-    runningGame = { id, title: g.title, uri: true, startedAt: Date.now() };
+    runningGame = { id, title: g.title, cover: g.hero || g.cover || g.image || '', uri: true, startedAt: Date.now() };
     sendMultitaskState(); refreshGuideShortcuts();
     return { ok: true, notice: session.notice || '', backgroundApps: mediaAppList().filter(a => a.background) };
   }
@@ -845,7 +890,7 @@ ipcMain.handle('game:launch', async (e, id, ownerKey) => {
     child.once('error', err => resolve({ ok: false, error: err.message }));
     child.once('spawn', () => {
       markPlayed(id);
-      runningGame = { id, title: g.title, pid: child.pid, startedAt: Date.now() };
+      runningGame = { id, title: g.title, cover: g.hero || g.cover || g.image || '', pid: child.pid, startedAt: Date.now() };
       sendMultitaskState(); refreshGuideShortcuts();
       resolve({ ok: true, notice: session.notice || '', backgroundApps: mediaAppList().filter(a => a.background) });
       // Al salir del juego se regresa al launcher con el mismo usuario;
@@ -959,9 +1004,11 @@ function openMediaAppWindow(parent, id) {
   const existing = mediaWins.get(id);
   if (existing && !existing.isDestroyed()) {
     mediaState.set(id, { ...mediaState.get(id), background: false });
+    suspendAllMedia(true); setMediaSuspended(id, false);
     if (wasFullscreen && !existing.isFullScreen()) existing.setFullScreen(true);
     existing.show(); existing.focus(); sendMultitaskState(); return;
   }
+  suspendAllMedia(true);
   const w = new BrowserWindow({
     parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: appDef.name,
     fullscreen: wasFullscreen,
@@ -986,6 +1033,11 @@ function openMediaAppWindow(parent, id) {
   });
   w.webContents.on('before-input-event', (ev, i) => {
     if (i.type !== 'keyDown') return;
+    // YouTube TV maneja su propio regreso con mando nativo: un toque
+    // de B/Esc vuelve del video a la pantalla principal/buscar dentro
+    // de YouTube, sin salir del launcher por accidente. Salir es
+    // mantener B (segundo plano) o el botón guía.
+    if (id === 'youtube' && i.key === 'Escape') return;
     if (i.key === 'Escape' || i.key === 'BrowserBack') {
       ev.preventDefault();
       // Un toque de B/Esc solo regresa dentro de la app; salir al
@@ -1115,11 +1167,11 @@ ipcMain.handle('overlay:action', async (_e, action, id) => {
     case 'resume':
       hideOverlay(); resumeReturn(); return { ok: true };
     case 'home':
-      overlayReturn = null; hideOverlay(); focusLauncher();
+      overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
       if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('multitask:navigate', 'home');
       return { ok: true };
     case 'media-home':
-      overlayReturn = null; hideOverlay(); focusLauncher();
+      overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
       if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('multitask:navigate', 'media');
       return { ok: true };
     case 'open-media': {
@@ -1291,6 +1343,12 @@ ipcMain.handle('os:action', async (e, action) => {
   }
 });
 
-app.whenReady().then(createWindow);
+app.whenReady().then(async () => {
+  // Widevine se instala/actualiza antes de abrir ventanas para que
+  // Spotify y Netflix puedan reproducir desde la primera vez. Si no
+  // hay internet o falla, el launcher abre igual y las apps avisan.
+  try { await components?.whenReady(); } catch {}
+  createWindow();
+});
 app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} });
 app.on('window-all-closed', () => app.quit());
