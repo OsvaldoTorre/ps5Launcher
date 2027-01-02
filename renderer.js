@@ -3324,6 +3324,7 @@
     if (where === 'media') setTab('media');
     else if (where === 'library') { setTab('games'); sel = LIB; zone = 'library'; render(); }
     else if (where === 'captures') openLocalMedia('pictures', 'Capturas y fotos');
+    else if (where === 'music') openLocalMedia('music', 'Música');
     else if (where === 'profile') openProfile();
     else if (where === 'trophies') openProfile('trofeos');
     else if (where === 'settings') openSettings();

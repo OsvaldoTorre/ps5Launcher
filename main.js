@@ -406,6 +406,15 @@ async function multitaskState() {
   return {
     game: runningGame ? { id: runningGame.id, title: runningGame.title, cover: runningGame.cover || '', uri: !!runningGame.uri } : null,
     apps,
+    // Apps de música para abrir desde la superposición cuando no
+    // están abiertas: su icono aparece en la fila de segundo plano.
+    musicApps: ['spotify', 'youtube'].map(id => ({
+      id, name: MEDIA_APPS[id].name, ...mediaArt(id),
+      open: apps.some(a => a.id === id)
+    })).concat([{
+      id: 'music', name: 'Música', icon: 'assets/media/music.svg',
+      color: '#c2187a', local: true, open: false
+    }]),
     web: (webEntry && webWindowInfo(webEntry[0], webEntry[1]))
       || (fgWeb ? webWindowInfo(fgWeb.id, fgWeb) : null),
     returnTo: overlayReturn,
@@ -1885,7 +1894,7 @@ ipcMain.handle('overlay:action', async (_e, action, id) => {
       return { ...r, state: await multitaskState() };
     }
     case 'navigate': {
-      if (!['library', 'captures', 'profile', 'settings', 'trophies', 'storage',
+      if (!['library', 'captures', 'music', 'profile', 'settings', 'trophies', 'storage',
         'controllers', 'power', 'store', 'activity'].includes(id))
         return { ok: false, error: 'Destino no válido.' };
       overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
