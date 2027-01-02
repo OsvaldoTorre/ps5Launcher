@@ -45,6 +45,7 @@ const PLATFORMS = {
 const CRED_LABEL = { clientId: 'Client ID', clientSecret: 'Client Secret', apiKey: 'API key de Steam (opcional)', loginName: 'Tu usuario de Steam (no la contraseña)' };
 
 let userDataDir = '';
+let onWebWindow = null;
 // { users: { [userId]: { [platformId]: { accounts: [cuenta], secrets } } } }
 // secrets de plataforma = credenciales de app compartidas (Client ID /
 // Secret) y, en Steam, la API key / usuario pendientes para la próxima
@@ -313,8 +314,15 @@ function loginWindow(parent, url, title, onNavigate, platformId = 'cuenta') {
     const w = new BrowserWindow({
       parent, width: 980, height: 720, backgroundColor: '#0b0c10', autoHideMenuBar: true,
       title, fullscreen: !!(parent && parent.isFullScreen()),
-      webPreferences: { partition: `persist:accounts-${activeUserId}-${platformId}`.replace(/[^a-z0-9-]/gi, '-'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+      webPreferences: {
+        partition: `persist:accounts-${activeUserId}-${platformId}`.replace(/[^a-z0-9-]/gi, '-'),
+        contextIsolation: true, nodeIntegration: false, sandbox: true,
+        // Mismo control web con mando que Media/Buscar: la sesión
+        // oficial se navega con mando, formularios incluidos.
+        preload: path.join(__dirname, 'media-preload.js')
+      }
     });
+    onWebWindow?.(w, { kind: 'login', title });
     if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
     w.setMenuBarVisibility(false);
     let done = false;
@@ -329,6 +337,14 @@ function loginWindow(parent, url, title, onNavigate, platformId = 'cuenta') {
     w.webContents.on('will-redirect', (e, target) => { if (onNavigate.isReturn?.(target)) { e.preventDefault(); check(target); } });
     w.webContents.on('did-navigate', (_e, target) => check(target));
     w.webContents.on('did-finish-load', () => check(w.webContents.getURL()));
+    w.webContents.on('before-input-event', (ev, i) => {
+      if (i.type !== 'keyDown') return;
+      if (i.key === 'Escape' || i.key === 'BrowserBack') {
+        ev.preventDefault();
+        if (w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
+        else finish(reject, new Error('Se cerró la ventana de sesión sin conectar.'));
+      }
+    });
     w.on('closed', () => { if (!done) { done = true; reject(new Error('Se cerró la ventana de sesión sin conectar.')); } });
     w.loadURL(url);
   });
@@ -786,7 +802,8 @@ async function gameAchievements(store, externalId, accountKey, extra = {}) {
   }
 }
 
-function register(ipcMain, { userData, getParent, onLibraryChanged, onDisconnectAccount, activeUser, migrationUser }) {
+function register(ipcMain, { userData, getParent, onLibraryChanged, onDisconnectAccount, onWebWindow: webWindowHook, activeUser, migrationUser }) {
+  onWebWindow = webWindowHook || null;
   userDataDir = userData;
   if (migrationUser) migrationUserId = String(migrationUser);
   if (activeUser) activeUserId = String(activeUser);

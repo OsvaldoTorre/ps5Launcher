@@ -226,6 +226,7 @@ accounts.register(ipcMain, {
   getParent: e => BrowserWindow.fromWebContents(e.sender),
   onLibraryChanged: () => { cache = null; },
   onDisconnectAccount: accountKey => sessions.deleteVault([accountKey], sessionVaultDir()),
+  onWebWindow: (win, info) => registerWebWindow(win, info),
   activeUser: readUsers().activeUserId,
   migrationUser: readUsers().users[0].id
 });
@@ -240,7 +241,33 @@ let mainWin = null;
 let overlayWin = null;
 let runningGame = null; // { id, title, pid, uri, startedAt }
 const mediaState = new Map(); // id -> { background, title }
-let overlayReturn = null; // { kind: 'media'|'game'|'launcher', id }
+let overlayReturn = null; // { kind: 'media'|'game'|'launcher'|'web', id }
+// Cualquier página web del launcher (tienda de Novedades/ofertas/gratis,
+// Explorar, inicio de sesión de plataformas) lleva el mismo puente de
+// mando que Media (media-preload.js): foco por secciones, cursor virtual
+// con imán, teclado en pantalla y desplegables/formularios con mando.
+// Única excepción: YouTube TV, que ya trae mando nativo.
+const webWins = new Map(); // id -> { win, kind, title }
+let webSeq = 0;
+function registerWebWindow(win, info = {}) {
+  const id = 'web-' + (++webSeq);
+  webWins.set(id, { win, kind: info.kind || 'web', title: info.title || '' });
+  win.on('closed', () => webWins.delete(id));
+  return id;
+}
+function setWebSuspended(id, on) {
+  const entry = webWins.get(id);
+  if (entry && !entry.win.isDestroyed())
+    try { entry.win.webContents.send('media:suspend', !!on); } catch {}
+}
+function suspendAllWeb(on, exceptId = null) {
+  for (const id of webWins.keys()) if (id !== exceptId) setWebSuspended(id, on);
+}
+function foregroundWeb() {
+  for (const [id, entry] of webWins)
+    if (!entry.win.isDestroyed() && entry.win.isVisible()) return { id, ...entry };
+  return null;
+}
 // Icono oficial, portada y colores de cada app para que en la
 // superposición se vean como tarjetas, no como puro texto.
 const MEDIA_ART = {
@@ -372,14 +399,19 @@ function setBackgroundFocusable(focusable) {
   try { if (mainWin && !mainWin.isDestroyed()) mainWin.setFocusable(focusable); } catch {}
   for (const w of mediaWins.values())
     try { if (!w.isDestroyed()) w.setFocusable(focusable); } catch {}
+  for (const { win } of webWins.values())
+    try { if (!win.isDestroyed()) win.setFocusable(focusable); } catch {}
 }
 async function showOverlay(returnTo) {
   suspendAllMedia(true);
+  suspendAllWeb(true);
   setBackgroundFocusable(false);
   if (returnTo) overlayReturn = returnTo;
   else if (!overlayReturn) {
     const fg = mediaAppList().find(a => !a.background);
-    overlayReturn = fg ? { kind: 'media', id: fg.id }
+    const web = foregroundWeb();
+    overlayReturn = web ? { kind: 'web', id: web.id }
+      : fg ? { kind: 'media', id: fg.id }
       : runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
   }
   const w = createOverlayWindow();
@@ -396,6 +428,8 @@ function hideOverlay() {
   setBackgroundFocusable(true);
   // Solo despierta la app que queda en primer plano; las de fondo no.
   for (const [id, st] of mediaState) if (!st.background) setMediaSuspended(id, false);
+  const web = foregroundWeb();
+  if (web) setWebSuspended(web.id, false);
 }
 let lastOverlayToggleAt = 0;
 function toggleOverlay(returnTo) {
@@ -407,6 +441,7 @@ function toggleOverlay(returnTo) {
   lastOverlayToggleAt = now;
   if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
     suspendAllMedia(true);
+    suspendAllWeb(true);
     if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
     setBackgroundFocusable(true);
     resumeReturn();
@@ -420,6 +455,15 @@ function focusLauncher() {
 function resumeReturn() {
   const r = overlayReturn;
   overlayReturn = null;
+  if (r?.kind === 'web') {
+    const entry = webWins.get(r.id);
+    if (entry && !entry.win.isDestroyed()) {
+      suspendAllMedia(true);
+      suspendAllWeb(true, r.id);
+      setWebSuspended(r.id, false);
+      entry.win.show(); entry.win.focus(); return;
+    }
+  }
   if (r?.kind === 'media') {
     const w = mediaWins.get(r.id);
     if (w && !w.isDestroyed()) {
@@ -1122,16 +1166,30 @@ function openStoreWindow(parent, url, title) {
   const w = new BrowserWindow({
     parent, backgroundColor: '#0b0c10', autoHideMenuBar: true, title,
     fullscreen: wasFullscreen,
-    webPreferences: { partition: 'persist:stores', contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: {
+      partition: 'persist:stores', contextIsolation: true, nodeIntegration: false, sandbox: true,
+      // Mismo control web con mando que Media: Novedades, ofertas y
+      // gratis abren la tienda oficial y se navega con mando, con
+      // desplegables y formularios (fecha de nacimiento) incluidos.
+      preload: path.join(__dirname, 'media-preload.js')
+    }
   });
+  registerWebWindow(w, { kind: 'store', title });
   if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
   w.setMenuBarVisibility(false);
   w.loadURL(url);
   w.webContents.setWindowOpenHandler(({ url: target }) => { w.loadURL(target); return { action: 'deny' }; });
   w.webContents.on('before-input-event', (ev, i) => {
     if (i.type !== 'keyDown') return;
-    if (i.key === 'Escape') w.close();
-    if (i.alt && i.key === 'ArrowLeft') w.webContents.goBack();
+    // Un toque de B/Esc regresa dentro de la tienda; salir al launcher
+    // es mantener B (el puente de mando manda 'background' y cierra).
+    if (i.key === 'Escape' || i.key === 'BrowserBack') {
+      ev.preventDefault();
+      if (w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
+      else w.close();
+    }
+    if (i.alt && i.key === 'ArrowLeft' && w.webContents.navigationHistory.canGoBack())
+      w.webContents.navigationHistory.goBack();
   });
   w.on('closed', () => restoreParent(parent, wasFullscreen));
 }
@@ -1242,20 +1300,34 @@ function openMediaAppWindow(parent, id) {
     if (!overlayWin?.isVisible()) restoreParent(parent, wasFullscreen);
   });
 }
-// Teclas del mando que manda media-preload.js, inyectadas en la app.
+// Teclas del mando que manda media-preload.js, inyectadas en la app
+// de Media o en cualquier página web del launcher (tienda, sesión).
 ipcMain.on('media:gamepad', (e, action) => {
-  const w = [...mediaWins.values()].find(win => !win.isDestroyed() && win.webContents === e.sender);
+  const mediaEntry = [...mediaWins.entries()]
+    .find(([, win]) => !win.isDestroyed() && win.webContents === e.sender);
+  const webEntry = [...webWins.entries()]
+    .find(([, entry]) => !entry.win.isDestroyed() && entry.win.webContents === e.sender);
+  const w = mediaEntry?.[1] || webEntry?.[1]?.win;
   if (!w) return;
-  const id = [...mediaWins.entries()].find(([, win]) => win === w)?.[0];
-  if (action === 'guide') { showOverlay({ kind: 'media', id }); return; }
+  const id = mediaEntry?.[0];
+  if (action === 'guide') {
+    showOverlay(mediaEntry ? { kind: 'media', id } : { kind: 'web', id: webEntry[0] });
+    return;
+  }
   if (action === 'background') {
-    // Mantener B: la app sigue en segundo plano (música sonando) y
-    // se vuelve al launcher. Cerrar de verdad es desde la superposición.
-    if (id) sendMediaToBackground(id);
+    if (mediaEntry) {
+      // Mantener B: la app sigue en segundo plano (música sonando) y
+      // se vuelve al launcher. Cerrar de verdad es desde la superposición.
+      sendMediaToBackground(id);
+    } else {
+      // En una página web, mantener B sale al launcher cerrándola
+      // (en inicio de sesión, eso cancela la conexión).
+      w.close();
+    }
     return;
   }
   if (action === 'close') { w.close(); return; }
-  if (action === 'next-track' || action === 'prev-track') {
+  if ((action === 'next-track' || action === 'prev-track') && mediaEntry) {
     // YouTube TV: siguiente/anterior video es Shift+N / Shift+P.
     const keyCode = action === 'next-track' ? 'N' : 'P';
     w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['shift'] });

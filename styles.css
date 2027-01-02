@@ -94,9 +94,9 @@ nav{display:flex;gap:62px}
   transition:transform .42s cubic-bezier(.2,.8,.2,1),opacity .3s ease}
 #shelf > .store{position:absolute;left:22px;top:3px;width:76px;height:78px;border-radius:12px;
   background:rgba(255,255,255,.05);display:grid;place-items:center}
-#rail{position:absolute;left:6px;right:0;top:-6px;height:182px;overflow:hidden;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 6px)}
-#row{display:flex;align-items:flex-start;gap:10px;padding:14px 0 14px 4px;width:max-content;
+#rail{position:absolute;left:0;right:0;top:-6px;height:182px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 12px)}
+#row{display:flex;align-items:flex-start;gap:10px;padding:14px 0 14px 16px;width:max-content;
   transition:transform .38s cubic-bezier(.2,.8,.2,1)}
 .tile{position:relative;flex:none;width:86px;height:86px;margin-top:2px;border-radius:11px;cursor:pointer;
   transition:width .3s cubic-bezier(.2,.8,.2,1),height .3s cubic-bezier(.2,.8,.2,1),margin .3s cubic-bezier(.2,.8,.2,1),
@@ -200,9 +200,9 @@ body[data-tab="games"][data-selection="library"][data-zone="library"] #library{t
 body[data-tab="media"] #media{display:block;animation:rise .45s both cubic-bezier(.2,.8,.2,1)}
 body[data-tab="media"] #shelf,body[data-tab="media"] #hero,
 body[data-tab="media"] #library,body[data-tab="media"] #explore,body[data-tab="media"] #store{display:none}
-#media-rail{position:absolute;left:6px;right:0;top:70px;height:182px;overflow:hidden;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 6px)}
-#media-row{display:flex;align-items:flex-start;gap:10px;padding:14px 0 14px 4px;width:max-content;
+#media-rail{position:absolute;left:0;right:0;top:70px;height:182px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 12px)}
+#media-row{display:flex;align-items:flex-start;gap:10px;padding:14px 0 14px 16px;width:max-content;
   transition:transform .38s cubic-bezier(.2,.8,.2,1)}
 .media-tile{background:rgba(255,255,255,.08);display:grid;place-items:center}
 .media-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;
@@ -1139,6 +1139,18 @@ body.controller-active,body.controller-active *{cursor:none!important}
 .preview-card:hover,.preview-card.focused{transform:var(--focus-lift)}
 #explore-preview-rail{padding:10px 12px 14px;scroll-padding-inline:12px}
 
+/* Margen seguro de foco en filas: el primer elemento no se corta al
+   inicio ni al borde izquierdo con su anillo/escala. La fila principal
+   nace a 16px (anillo a 12px, fuera de la máscara) y el segundo icono
+   seleccionado queda alineado con el héroe (112px). */
+#trophy-cards{padding:10px 14px 16px;scroll-padding-inline:14px}
+#explore-preview-rail{scroll-padding-inline:14px}
+#search-results,#explore-viewport,#store-viewport,#local-media-grid,
+.profile-scroll,#settings-rows,#settings-cats,.modal-card{
+  scroll-padding-inline:14px;scroll-padding-block:14px}
+#activities,#media-cards,#cc-cards,#detail-strip,#all-apps-grid,
+#welcome-widgets{padding-left:6px;margin-left:-6px}
+
 /* Hints de mando genéricos (LB/RB y demás botones) */
 .hints,.pad-hints{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
 .hints-bar{position:absolute;left:var(--safe-x);right:var(--safe-x);
@@ -1209,12 +1221,12 @@ body.controller-active,body.controller-active *{cursor:none!important}
 #local-media-preview h3,.local-media-preview h3{margin-top:16px;font-size:20px;
   font-weight:400;color:#fff;line-height:1.25;overflow-wrap:anywhere}
 
-/* Teclado en pantalla (#osk en HTML; .osk por si se usa clase).
-   Acepta teclas planas en #osk-keys o filas .osk-row, con .osk-key por tecla. */
-#osk,.osk{position:absolute;inset:0;z-index:70;display:grid;place-items:end center;
+/* Teclado en pantalla único (osk.js): Buscar, crear/editar usuario
+   y cualquier campo con mando comparten esta tarjeta. */
+.osk{position:absolute;inset:0;z-index:70;display:grid;place-items:end center;
   padding:var(--safe-y) var(--safe-x);
   background:rgba(3,5,9,.66);backdrop-filter:blur(10px)}
-#osk[hidden],.osk[hidden]{display:none!important}
+.osk[hidden]{display:none!important}
 .osk-card{width:min(980px,100%);padding:26px 30px 24px;border-radius:20px;
   background:rgba(18,21,30,.96);box-shadow:0 24px 70px rgba(0,0,0,.65),
     inset 0 0 0 1px rgba(255,255,255,.1);animation:rise .35s both var(--ease)}
@@ -1223,23 +1235,22 @@ body.controller-active,body.controller-active *{cursor:none!important}
 .osk-head span{padding:5px 11px;border-radius:999px;white-space:nowrap;
   border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);
   font-size:12px;letter-spacing:.6px;color:var(--text-soft)}
-#osk-value,.osk-value{min-height:58px;margin-top:18px;padding:13px 20px;
+.osk-value{min-height:58px;margin-top:18px;padding:13px 20px;
   border-radius:14px;background:rgba(255,255,255,.08);
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);
   font-size:22px;font-weight:300;line-height:1.35;color:#fff;
   white-space:pre-wrap;overflow-wrap:anywhere}
-#osk-keys,.osk-keys{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));
+.osk-keys{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));
   gap:10px;margin-top:18px}
 .osk-row{grid-column:1/-1;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));
   gap:10px}
-.osk-key,#osk-keys > button,.osk-keys > button{min-width:0;height:56px;
+.osk-key{min-width:0;height:56px;
   border-radius:var(--radius-card);background:var(--surface);color:#fff;
   font-size:20px;font-weight:300;display:grid;place-items:center;
   transform:translateZ(0);backface-visibility:hidden;
   transition:transform .16s var(--ease),background .16s,color .16s,box-shadow .16s}
-.osk-key:hover,#osk-keys > button:hover{background:var(--surface-hover)}
-.osk-key.focused,.osk-key.controller-focus,#osk-keys > button.focused,
-#osk-keys > button.controller-focus{background:#f4f4f6;color:#111;font-weight:400;
+.osk-key:hover{background:var(--surface-hover)}
+.osk-key.focused,.osk-key.controller-focus{background:#f4f4f6;color:#111;font-weight:400;
   transform:var(--focus-lift)}
 .osk-key.wide{grid-column:span 3}
 .osk-key.xwide,.osk-key.space{grid-column:span 5}
@@ -1259,10 +1270,6 @@ body.controller-active,body.controller-active *{cursor:none!important}
    Sin marco rectangular sobre el botón (ni por .focused ni por foco DOM). */
 .welcome-user.focused,.welcome-user:focus,.welcome-user:focus-visible{outline:none;box-shadow:none}
 .avatar-choice.focused,.avatar-choice:focus-visible{outline:none}
-.boot-osk{position:relative;inset:auto;z-index:2;margin-top:18px;padding:0;background:none;backdrop-filter:none}
-.boot-osk[hidden]{display:none!important}
-#welcome-osk-value{min-height:42px;padding:9px 16px;border-radius:12px;background:rgba(255,255,255,.1);font-size:20px;text-align:left}
-#welcome-osk-keys{display:grid;gap:8px;margin-top:10px}
 .local-media-glyph{position:absolute;inset:0;display:grid;place-items:center;font-size:54px;color:rgba(255,255,255,.82)}
 .local-media-audio{width:100%;margin:54px 0}
 #local-media-preview p{margin-top:8px}
@@ -1317,3 +1324,18 @@ body.controller-active,body.controller-active *{cursor:none!important}
   text-shadow:0 2px 8px rgba(0,0,0,.8);pointer-events:none}
 .owner-choice-btn.focused{background:rgba(255,255,255,.24);
   box-shadow:0 0 0 2.5px #fff,0 10px 28px rgba(0,0,0,.5);transform:translateY(-1px)}
+
+/* Biblioteca: al subir a la cabecera no aparecen Games/Media encima
+   del título. Solo volver + buscar/ajustes/perfil, y la biblioteca
+   baja bajo la barra superior (como Novedades/Tienda). */
+body[data-tab="games"][data-selection="library"][data-zone="library"] nav{display:none}
+body[data-tab="games"][data-selection="library"][data-zone="library"] #libhead,
+body[data-tab="library"] #libhead{display:flex!important;align-items:center}
+body[data-tab="games"][data-selection="library"][data-zone="library"] #libhead h1,
+body[data-tab="library"] #libhead h1{display:none}
+body[data-tab="games"][data-selection="library"][data-zone="library"][data-lzone="header"] #library{top:76px}
+body[data-tab="library"] #library{top:76px}
+body[data-tab="games"][data-selection="library"][data-zone="library"] #libhead,
+body[data-tab="library"] #libhead{margin-left:8px}
+body[data-tab="games"][data-selection="library"][data-zone="library"] #back,
+body[data-tab="library"] #back{width:48px;height:48px;flex:none}

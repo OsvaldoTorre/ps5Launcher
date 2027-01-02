@@ -1509,7 +1509,9 @@
     } else if (lzone === 'tabs') {
       if (dx) setStab(STABS[clamp(STABS.indexOf(stab) + dx, 0, STABS.length - 1)]);
       if (dy < 0) { lzone = 'header'; libHeaderIdx = 0; }
-      if (dy > 0) lzone = 'toolbar';
+      // Bajar de Tu colección va directo a los juegos, no al filtro.
+      // El filtro se alcanza subiendo desde la primera fila.
+      if (dy > 0) { if (n) { lzone = 'grid'; li = 0; } else lzone = 'toolbar'; }
     } else if (lzone === 'toolbar') {
       if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 3);
       if (dy < 0) lzone = 'tabs';
@@ -1729,57 +1731,31 @@
     renderProfile();
     refreshProfileFocus();
   }));
-  // Teclado en pantalla para escribir con mando en cualquier campo.
-  let oskTarget = null, oskReturn = null, oskShift = false;
-  const OSK_ROWS = [
-    '1234567890'.split(''),
-    'qwertyuiop'.split(''),
-    'asdfghjklñ'.split(''),
-    ['⇧', ...'zxcvbnm'.split(''), '⌫'],
-    ['Espacio', '-', '_', '.', '@', 'Limpiar']
-  ];
-  function paintKeyboard() {
-    const box = $('#osk-keys'); box.replaceChildren();
-    $('#osk-value').textContent = oskTarget?.value || ' ';
-    const keys = [];
-    OSK_ROWS.forEach(row => {
-      const rowEl = el('div', 'osk-row');
-      row.forEach(key => {
-        const label = key.length === 1 && oskShift ? key.toUpperCase() : key;
-        const b = el('button', 'osk-key' + (key === 'Espacio' ? ' wide' : ''), label);
-        b.dataset.key = key;
-        b.addEventListener('click', () => pressKeyboardKey(key));
-        rowEl.append(b); keys.push(b);
-      });
-      box.append(rowEl);
-    });
-    overlayFocus = [...keys, $('#osk-cancel'), $('#osk-done')];
-    overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
-    paintOverlayFocus();
-  }
-  function pressKeyboardKey(key) {
-    if (!oskTarget) return;
-    if (key === '⇧') { oskShift = !oskShift; paintKeyboard(); return; }
-    if (key === '⌫') oskTarget.value = oskTarget.value.slice(0, -1);
-    else if (key === 'Limpiar') oskTarget.value = '';
-    else if (key === 'Espacio') oskTarget.value += ' ';
-    else oskTarget.value += oskShift ? key.toUpperCase() : key;
-    oskTarget.dispatchEvent(new Event('input', { bubbles: true }));
-    $('#osk-value').textContent = oskTarget.value || ' ';
-  }
+  // Teclado en pantalla único (osk.js): el mismo de Buscar sirve
+  // para crear/editar usuario y cualquier campo escrito con mando.
+  let oskTarget = null, oskReturn = null;
+  const keyboard = window.LauncherKeyboard.create({
+    id: 'osk',
+    onDone: () => closeKeyboard(true),
+    onCancel: () => closeKeyboard(false),
+    onPaint: () => {
+      if (overlay !== 'osk') return;
+      overlayFocus = keyboard.focusables();
+      overlayIdx = keyboard.index;
+      paintOverlayFocus();
+    }
+  });
+  document.body.append(keyboard.element);
+  function pressKeyboardKey(key) { keyboard.press(key); }
   function openKeyboard(target, title) {
     if (!target || target.readOnly) { target?.focus(); return; }
     oskTarget = target;
     oskReturn = overlay;
-    oskShift = false;
-    $('#osk-title').textContent = title || target.placeholder || 'Escribir';
-    $('#osk').hidden = false;
     overlay = 'osk';
-    overlayIdx = 11;
-    paintKeyboard();
+    keyboard.open(target, title);
   }
   function closeKeyboard(done) {
-    $('#osk').hidden = true;
+    keyboard.hide();
     const target = oskTarget;
     oskTarget = null;
     overlay = oskReturn;
@@ -1801,13 +1777,11 @@
     }
     if (done && target?.id === 'uf-name') $('#uf-save').focus();
   }
-  $('#osk-cancel').addEventListener('click', () => closeKeyboard(false));
   document.addEventListener('click', event => {
     const input = event.target instanceof HTMLInputElement ? event.target : null;
     if (input && !input.readOnly && document.body.classList.contains('controller-active') && overlay !== 'osk')
       openKeyboard(input);
   });
-  $('#osk-done').addEventListener('click', () => closeKeyboard(true));
 
   // Galería local dentro del launcher: Videos, Música, Capturas y Descargas.
   let localMediaItems = [], localMediaFolder = '';
@@ -1889,6 +1863,7 @@
     ensureVisible(node);
   }
   function moveOverlay(dx, dy) {
+    if (overlay === 'osk') { if (keyboard.move(dx, dy)) playScrollSound(); return; }
     if (overlay === 'settings') { moveSettings(dx, dy); return; }
     if (overlay === 'search') { moveSearch(dx, dy); return; }
     if (overlay === 'game-detail' && (dx < 0 || dy < 0) &&
@@ -1950,7 +1925,7 @@
     $('#local-media').hidden = true;
     $('#game-detail').hidden = true;
     $('#edit-profile').hidden = true;
-    $('#osk').hidden = true;
+    keyboard.hide();
     document.querySelectorAll('#local-media-preview video, #local-media-preview audio')
       .forEach(m => { m.pause(); m.removeAttribute('src'); });
     ccPanel = null;
@@ -3126,20 +3101,11 @@
     if (!target || target.id === 'back' || target.id === 'explore-back' || target.id === 'store-back') return;
     playSystemSound('select');
   });
-  function bumper(dir) {
+  function bumper(dir, mainSwitch = false) {
     if (bootActive()) return;
     if (overlay === 'osk') {
       // LB/RB salta de fila en el teclado.
-      const rows = [...document.querySelectorAll('#osk-keys .osk-row')];
-      const current = overlayFocus[overlayIdx];
-      const rowIdx = rows.findIndex(r => r.contains(current));
-      if (rowIdx >= 0) {
-        const col = [...rows[rowIdx].children].indexOf(current);
-        const nextRow = rows[clamp(rowIdx + dir, 0, rows.length - 1)];
-        const target = nextRow.children[clamp(col, 0, nextRow.children.length - 1)];
-        overlayIdx = overlayFocus.indexOf(target);
-        paintOverlayFocus();
-      }
+      if (keyboard.moveRow(dir)) playScrollSound();
       return;
     }
     if (overlay === 'profile') {
@@ -3159,6 +3125,15 @@
       if (overlayIdx !== before) playScrollSound();
       return;
     }
+    if (mainSwitch) {
+      // LB/RB cambian entre Games y Media. LT/RT (abajo) solo avanzan
+      // sección, pestaña, filtro o página, como ya funcionaba.
+      const target = dir > 0 ? 'media' : 'games';
+      const alreadyHome = tab === target &&
+        (target === 'games' ? zone === 'row' : zone === 'media-row');
+      if (!alreadyHome) { playScrollSound(); setTab(target); }
+      return;
+    }
     if (tab === 'library' || (tab === 'games' && zone === 'library')) {
       lzone = 'tabs';
       setStab(STABS[clamp(STABS.indexOf(stab) + dir, 0, STABS.length - 1)]);
@@ -3173,11 +3148,9 @@
       storeFilter = STORE_FILTERS[storeFilterIdx]; storeIndex = 0; renderStore(); return;
     }
     if (tab === 'media') {
-      if (dir < 0 && mediaIdx === 0) { setTab('games'); return; }
       mediaIdx = clamp(mediaIdx + dir * 4, 0, MEDIA_APPS.length);
       zone = 'media-row'; renderMedia(); return;
     }
-    if (dir > 0 && sel >= STORE) { setTab('media'); return; }
     sel = clamp(sel + dir * 4, 0, STORE);
     zone = 'row'; render();
   }
@@ -3225,11 +3198,13 @@
     else if (k === 'Escape' || k === 'Backspace') goBack(true);
     else if (k === 'Home' || k === 'F1') { e.preventDefault(); openControlCenter(); }
     else if (k === 'y' || k === 'Y') openSearch();
-    else if (k === 'q' || k === 'Q') bumper(-1);
+    else if (k === 'q' || k === 'Q') bumper(-1, true);
     else if (k === 'e' || k === 'E') {
       if (!overlay && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) openGameForm(list[li]);
-      else bumper(1);
+      else bumper(1, true);
     }
+    else if (k === 'PageUp') bumper(-1);
+    else if (k === 'PageDown') bumper(1);
     else if ((k === 's' || k === 'S') && (tab === 'library' || (tab === 'games' && zone === 'library'))) cycleSort();
     else if ((k === 'r' || k === 'R') && (tab === 'library' || (tab === 'games' && zone === 'library'))) rescan();
     else if (!overlay && k === 'Delete' && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) confirmRemoveGame(list[li]);
@@ -3237,7 +3212,7 @@
   });
 
   // Mando: cruceta/stick izquierdo, A aceptar, B volver, X acción,
-  // Y buscar, LB/RB secciones/páginas, guía centro de control.
+  // Y buscar, LB/RB Games/Media, LT/RT avanzar, guía centro de control.
   const held = {};
   let suppressAcceptUntilRelease = bootActive();
   function pulse(key, down, fn, repeat = true) {
@@ -3293,8 +3268,8 @@
         else if (tab === 'explore' || (tab === 'games' && zone === 'explore')) { if (!$('#explore-refresh').disabled) loadExplore(); }
         else if ((tab === 'store' || (tab === 'games' && zone === 'store')) && !$('#store-refresh').disabled) loadStoreDeals();
       }, false);
-      pulse('l1', b(4), () => bumper(-1), false);
-      pulse('r1', b(5), () => bumper(1), false);
+      pulse('l1', b(4), () => bumper(-1, true), false);
+      pulse('r1', b(5), () => bumper(1, true), false);
       pulse('l2', b(6), () => bumper(-1), false);
       pulse('r2', b(7), () => bumper(1), false);
     } else {

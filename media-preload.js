@@ -1,4 +1,6 @@
-// Puente de mando para apps de media de TV/consola.
+// Puente de mando para cualquier página web del launcher: apps de
+// Media, tiendas (Novedades/ofertas/gratis) e inicio de sesión oficial.
+// Única excepción: YouTube TV, que ya trae mando nativo.
 // Cruceta/stick izquierdo: foco preciso por secciones (abajo/arriba a
 // fondo = desplazamiento vertical suave del contenedor real de la app).
 // Stick derecho: cursor virtual tipo consola con imán a los elementos.
@@ -17,7 +19,8 @@ const held = {};
 let acceptDown = false, backSince = 0, backClosed = false;
 let cursor = null, cursorX = innerWidth / 2, cursorY = innerHeight / 2;
 let cursorVisibleUntil = 0, cursorMode = false, cursorSnap = null;
-let outlined = null, osk = null, oskTarget = null, oskIdx = 11;
+let outlined = null, osk = null, oskTarget = null, oskIdx = 11, oskShift = false;
+let picker = null, pickerTarget = null, pickerIdx = 0, pickerKind = '', pickerFields = [];
 let padMode = false, lastMouseX = -1, lastMouseY = -1;
 let scrollHoldSince = 0, lastScrollFocus = 0;
 // Con la superposición abierta (o la app en segundo plano) el mando
@@ -72,8 +75,8 @@ function paintCursor() {
   node.style.transform = `translate(${cursorX}px, ${cursorY}px)`;
   node.style.opacity = performance.now() < cursorVisibleUntil ? '1' : '0';
 }
-const CLICKABLE = 'a[href],button,input,select,textarea,[role="button"],[role="link"],'
-  + '[role="menuitem"],[role="tab"],[role="row"],[data-testid="tracklist-row"]';
+const CLICKABLE = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],'
+  + '[role="menuitem"],[role="tab"],[role="row"],[role="combobox"],[role="option"],[data-testid="tracklist-row"]';
 function moveCursor(dx, dy) {
   // YouTube TV ya es compatible con mando nativo: sin cursor virtual
   // ni foco adaptado ahí dentro.
@@ -130,7 +133,26 @@ function playButtonInside(elm) {
 }
 function activate(elm) {
   if (!elm) return false;
-  if (elm.tagName === 'INPUT' || elm.tagName === 'TEXTAREA' || elm.isContentEditable) {
+  // Formularios con mando: desplegables y fechas abren su selector
+  // propio (el desplegable nativo no se abre con clic sintético);
+  // casillas/botones se tocan; rango se ajusta con ← → ya enfocado.
+  if (elm.tagName === 'LABEL' && elm.control) return activate(elm.control);
+  if (elm.tagName === 'SELECT') { elm.focus(); openSelectPicker(elm); return true; }
+  if (elm.tagName === 'INPUT') {
+    const type = (elm.type || 'text').toLowerCase();
+    if (type === 'hidden') return false;
+    elm.focus(); markFocus(elm);
+    if (['date', 'time', 'month', 'week', 'datetime-local'].includes(type)) {
+      openDatePicker(elm); return true;
+    }
+    if (type === 'file' || type === 'color') { send('Return'); return true; }
+    if (['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'range'].includes(type)) {
+      if (type !== 'range') elm.click();
+      return true;
+    }
+    openOsk(elm); return true;
+  }
+  if (elm.tagName === 'TEXTAREA' || elm.isContentEditable) {
     elm.focus(); openOsk(elm); return true;
   }
   const r = elm.getBoundingClientRect();
@@ -145,6 +167,15 @@ function activate(elm) {
     return true;
   }
   fireClick(elm, x, y);
+  // Desplegables propios de la página (combobox/menú): al abrirse, el
+  // foco cae en la opción elegida o la primera, para seguir con mando.
+  if (elm.getAttribute?.('aria-haspopup') || elm.getAttribute?.('role') === 'combobox') {
+    setTimeout(() => {
+      const opts = focusables().filter(e => e.matches('[role="option"],[role="menuitem"]'));
+      const target = opts.find(e => e.getAttribute('aria-selected') === 'true') || opts[0];
+      if (target) focusElm(target, false);
+    }, 90);
+  }
   if (isRow) {
     fireClick(elm, x, y);
     elm.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: x, clientY: y }));
@@ -206,7 +237,8 @@ function isPlayControl(elm) {
     || elm.dataset?.testid === 'control-button-playpause';
 }
 function focusables() {
-  const sel = 'a[href],button,input,select,textarea,video,[tabindex],[role="button"],[role="link"],'
+  const sel = 'a[href],button,input:not([type="hidden"]),select,textarea,summary,video,[tabindex],'
+    + '[role="button"],[role="link"],[role="combobox"],'
     + '[role="menuitem"],[role="tab"],[role="option"],[role="row"],[data-testid="tracklist-row"]';
   const found = [...document.querySelectorAll(sel)].filter(elm => {
     if (elm.disabled || elm.id === 'ps5-virtual-cursor') return false;
@@ -222,9 +254,15 @@ function focusables() {
     if (Number(style.opacity) === 0 && !isPlayControl(elm)) return false;
     return true;
   });
+  // Ventana modal abierta (fecha de nacimiento, sesión, cookies): el
+  // mando queda dentro de ella, no se pasea por la página de fondo.
+  const modal = [...document.querySelectorAll('dialog[open],[aria-modal="true"]')]
+    .find(elm => { const r = elm.getBoundingClientRect();
+      return r.width > 40 && r.height > 40 && getComputedStyle(elm).display !== 'none'; });
+  const scoped = modal ? found.filter(elm => modal.contains(elm)) : found;
   // Sin duplicados anidados del mismo tamaño (tarjeta + enlace interno):
   // se queda el elemento interior, que es el que actúa.
-  return found.filter(elm => !found.some(other => other !== elm && elm.contains(other)
+  return scoped.filter(elm => !scoped.some(other => other !== elm && elm.contains(other)
     && Math.abs(other.getBoundingClientRect().width - elm.getBoundingClientRect().width) < 6
     && Math.abs(other.getBoundingClientRect().height - elm.getBoundingClientRect().height) < 6));
 }
@@ -278,14 +316,54 @@ function markFocus(elm) {
     if (elm.dataset.ps5Outline == null) elm.dataset.ps5Outline = elm.style.outline || '';
     if (elm.dataset.ps5Shadow == null) elm.dataset.ps5Shadow = elm.style.boxShadow || '';
     elm.style.outline = '3px solid rgba(255,255,255,.96)';
-    elm.style.outlineOffset = '3px';
+    // Pegado al borde de la pantalla/contenedor, el anillo va por
+    // dentro para que el primer elemento de la fila no se corte.
+    const r = elm.getBoundingClientRect();
+    let clipped = r.left < 10 || r.top < 10;
+    let node = elm.parentElement;
+    while (!clipped && node && node !== document.body) {
+      const cs = getComputedStyle(node);
+      if (['auto', 'scroll', 'hidden'].includes(cs.overflowX) ||
+          ['auto', 'scroll', 'hidden'].includes(cs.overflowY)) {
+        const a = node.getBoundingClientRect();
+        clipped = r.left < a.left + 10 || r.top < a.top + 10;
+      }
+      node = node.parentElement;
+    }
+    elm.style.outlineOffset = clipped ? '-3px' : '3px';
     elm.style.boxShadow = '0 0 0 6px rgba(43,91,255,.45)';
   }
 }
 function focusElm(elm, scroll = true) {
   if (!elm) return;
   elm.focus({ preventScroll: true });
-  if (scroll) elm.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+  if (scroll) {
+    // Margen seguro: el foco/escala del primer elemento de una fila
+    // no queda cortado contra el borde izquierdo del contenedor.
+    elm.style.scrollMargin = '18px';
+    elm.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+    let node = elm.parentElement;
+    while (node && node !== document.body) {
+      const oy = getComputedStyle(node).overflowY, ox = getComputedStyle(node).overflowX;
+      if (['auto', 'scroll'].includes(ox) || ['auto', 'scroll'].includes(oy)) {
+        const r = elm.getBoundingClientRect(), a = node.getBoundingClientRect();
+        if (r.left < a.left + 18) node.scrollLeft -= (a.left + 18 - r.left);
+        else if (r.right > a.right - 18) node.scrollLeft += (r.right - (a.right - 18));
+        if (r.top < a.top + 18) node.scrollTop -= (a.top + 18 - r.top);
+        else if (r.bottom > a.bottom - 18) node.scrollTop += (r.bottom - (a.bottom - 18));
+        // Primer elemento pegado al inicio: no hay scroll hacia atrás,
+        // así que el contenedor gana el margen seguro que falta.
+        const r2 = elm.getBoundingClientRect(), cs = getComputedStyle(node);
+        if (r2.left < a.left + 18 && ['auto', 'scroll'].includes(ox)) {
+          node.style.paddingLeft = ((parseFloat(cs.paddingLeft) || 0) + (a.left + 18 - r2.left)) + 'px';
+        }
+        if (r2.top < a.top + 18 && ['auto', 'scroll'].includes(oy)) {
+          node.style.paddingTop = ((parseFloat(cs.paddingTop) || 0) + (a.top + 18 - r2.top)) + 'px';
+        }
+      }
+      node = node.parentElement;
+    }
+  }
   markFocus(elm);
   const r = elm.getBoundingClientRect();
   cursorX = Math.max(0, Math.min(innerWidth - 4, r.left + r.width / 2));
@@ -296,9 +374,11 @@ function spatialMove(dir) {
   if (!items.length) return false;
   const current = items.includes(document.activeElement) ? document.activeElement
     : items.includes(outlined) ? outlined : null;
-  if (!current) {
-    // Primer foco: el contenido principal, no el primer enlace del menú.
-    const main = items.find(elm => elm.closest('main,[role="main"]')) || items[0];
+  if (!current || !items.includes(current)) {
+    // Primer foco: si hay ventana flotante (p. ej. fecha de nacimiento
+    // de Epic), su primer control; si no, el contenido principal.
+    const dialog = items.find(elm => elm.closest('[role="dialog"],[aria-modal="true"],dialog'));
+    const main = dialog || items.find(elm => elm.closest('main,[role="main"]')) || items[0];
     focusElm(main); return true;
   }
   const c = current.getBoundingClientRect();
@@ -315,20 +395,22 @@ function spatialMove(dir) {
     if (dir === 'Down' || dir === 'Up') {
       gap = dir === 'Down' ? r.top - c.bottom : c.top - r.bottom;
       overlap = Math.min(c.right, r.right) - Math.max(c.left, r.left);
-      misalign = overlap > 0 ? 0 : Math.abs(ex - cx);
+      misalign = overlap > 0 ? 0 : -overlap;
       if (gap < -Math.min(c.height, r.height) * .45) continue;
     } else {
       gap = dir === 'Right' ? r.left - c.right : c.left - r.right;
       overlap = Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top);
-      misalign = overlap > 0 ? 0 : Math.abs(ey - cy);
+      misalign = overlap > 0 ? 0 : -overlap;
       if (gap < -Math.min(c.width, r.width) * .45) continue;
     }
     const primary = Math.max(0, gap);
     // Cono de dirección: nada de saltos diagonales a otra sección lejana
     // si hay algo alineado; cambiar de sección cuesta, pero se permite
     // (menú lateral ↔ contenido) cuando es el camino natural.
-    let score = primary + misalign * 3.2;
-    if (overlap > 0) score -= Math.min(overlap, 220) * .35;
+    // La fila/columna inmediata manda: un control chico de la fila
+    // siguiente (casilla) no debe saltarse por uno ancho de más abajo.
+    let score = primary * 3 + misalign * 1.5;
+    if (overlap > 0) score -= Math.min(overlap, 120) * .18;
     if (sectionOf(elm) !== section) score += 260;
     if (isPlayControl(elm) && !isPlayControl(current)) score += 40;
     if (score < bestScore) { bestScore = score; best = elm; }
@@ -372,8 +454,18 @@ function smoothScrollStick(amount) {
   if (target && target !== outlined) focusElm(target, false);
 }
 
-// Teclado en pantalla dentro de la app web para buscar con mando.
-const OSK_ROWS = ['1234567890', 'qwertyuiop', 'asdfghjklñ', 'zxcvbnm⌫', 'Espacio', 'Listo'];
+// Teclado en pantalla dentro de la app web para buscar con mando:
+// el mismo de Buscar del launcher (osk.js) — misma tarjeta inferior,
+// filas con ⇧/símbolos/Limpiar, Cancelar/Listo y navegación
+// (cruceta/stick, LB/RB fila, Y borra, X espacio, B cierra).
+// Va con estilos en línea porque corre dentro de sitios externos.
+const OSK_ROWS = [
+  '1234567890'.split(''),
+  'qwertyuiop'.split(''),
+  'asdfghjklñ'.split(''),
+  ['⇧', ..."zxcvbnm".split(''), '⌫'],
+  ['Espacio', '-', '_', '.', '@', 'Limpiar']
+];
 function setInputValue(input, value) {
   if (input.isContentEditable) {
     input.textContent = value;
@@ -388,49 +480,113 @@ function setInputValue(input, value) {
 function inputValue(input) {
   return input.isContentEditable ? input.textContent : input.value || '';
 }
+function oskFocusables() {
+  return osk ? [...osk.querySelectorAll('[data-osk-focus]')] : [];
+}
 function paintOsk() {
   if (!osk) return;
-  const value = osk.querySelector('[data-osk-value]');
-  value.textContent = inputValue(oskTarget) || ' ';
-  [...osk.querySelectorAll('button')].forEach((b, i) => {
-    b.style.background = i === oskIdx ? '#fff' : 'rgba(255,255,255,.13)';
-    b.style.color = i === oskIdx ? '#111' : '#fff';
+  osk.querySelector('[data-osk-value]').textContent = inputValue(oskTarget) || ' ';
+  oskFocusables().forEach((b, i) => {
+    const focused = i === oskIdx;
+    b.style.background = focused ? '#f4f4f6' : b.dataset.oskBase;
+    b.style.color = focused ? '#111' : '#fff';
+    b.style.transform = focused ? 'translateY(-2px) scale(1.04)' : '';
+    b.style.boxShadow = focused ? '0 0 0 2px #fff,0 8px 24px rgba(0,0,0,.45)' : '';
   });
+}
+function paintOskKeys() {
+  const box = osk.querySelector('[data-osk-keys]');
+  box.replaceChildren();
+  OSK_ROWS.forEach(row => {
+    const rowEl = document.createElement('div');
+    rowEl.dataset.oskRow = '1';
+    rowEl.style.cssText = 'display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:10px';
+    row.forEach(key => {
+      const b = document.createElement('button');
+      b.textContent = key.length === 1 && oskShift ? key.toUpperCase() : key;
+      b.dataset.key = key;
+      b.dataset.oskFocus = '1';
+      b.dataset.oskBase = 'rgba(255,255,255,.07)';
+      b.style.cssText = 'min-width:0;height:56px;border:0;border-radius:12px;cursor:pointer;'
+        + 'font:300 20px Inter,"Segoe UI",system-ui,sans-serif;display:grid;place-items:center;'
+        + 'transition:transform .16s,background .16s,color .16s,box-shadow .16s'
+        + (key === 'Espacio' ? ';grid-column:span 3' : '');
+      b.addEventListener('click', () => pressOsk(key));
+      rowEl.appendChild(b);
+    });
+    box.appendChild(rowEl);
+  });
+  // Cancelar/Listo quedan al final del orden de foco, como en Buscar.
+  const actions = osk.querySelector('[data-osk-actions]');
+  box.after(actions);
+  oskIdx = Math.max(0, Math.min(oskIdx, oskFocusables().length - 1));
+  paintOsk();
 }
 function pressOsk(key) {
   if (!oskTarget) return;
-  if (key === 'Listo') { closeOsk(); return; }
-  const current = inputValue(oskTarget);
-  setInputValue(oskTarget, key === '⌫' ? current.slice(0, -1)
-    : key === 'Espacio' ? current + ' ' : current + key);
+  if (key === '⇧') { oskShift = !oskShift; paintOskKeys(); return; }
+  let value = inputValue(oskTarget);
+  if (key === '⌫') value = value.slice(0, -1);
+  else if (key === 'Limpiar') value = '';
+  else if (key === 'Espacio') value += ' ';
+  else {
+    const type = (oskTarget.type || '').toLowerCase();
+    if ((type === 'number' || type === 'tel') && !/^[0-9.,+\-]$/.test(key)) return;
+    value += oskShift && key.length === 1 ? key.toUpperCase() : key;
+  }
+  if (oskTarget.maxLength > 0) value = value.slice(0, oskTarget.maxLength);
+  setInputValue(oskTarget, value);
   paintOsk();
 }
 function openOsk(target) {
   if (!target || osk) return;
   oskTarget = target;
-  osk = document.createElement('div');
-  osk.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483646;'
-    + 'width:min(920px,94vw);padding:18px;border-radius:24px;background:rgba(12,14,22,.92);'
-    + 'backdrop-filter:blur(18px);color:#fff;font:500 18px system-ui,sans-serif;box-shadow:0 24px 70px rgba(0,0,0,.55)';
+  oskShift = false;
+  osk = document.createElement('section');
+  osk.setAttribute('aria-label', 'Teclado en pantalla');
+  osk.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:grid;place-items:end center;'
+    + 'padding:34px 52px;background:rgba(3,5,9,.66);backdrop-filter:blur(10px);box-sizing:border-box;'
+    + 'color:#fff;font-family:Inter,"Segoe UI",system-ui,sans-serif';
+  const card = document.createElement('div');
+  card.style.cssText = 'width:min(980px,100%);padding:26px 30px 24px;border-radius:20px;box-sizing:border-box;'
+    + 'background:rgba(18,21,30,.96);box-shadow:0 24px 70px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.1)';
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:18px';
+  const title = document.createElement('h2');
+  title.textContent = target.placeholder || target.getAttribute?.('aria-label') || 'Buscar';
+  title.style.cssText = 'margin:0;font-size:24px;font-weight:300';
+  const hint = document.createElement('span');
+  hint.textContent = 'LB/RB cambia de fila · Y borra · X espacio';
+  hint.style.cssText = 'padding:5px 11px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,.22);'
+    + 'background:rgba(255,255,255,.06);font-size:12px;letter-spacing:.6px;color:rgba(255,255,255,.78)';
+  head.append(title, hint);
   const value = document.createElement('div');
   value.dataset.oskValue = '1';
-  value.style.cssText = 'min-height:34px;margin-bottom:12px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.1);white-space:nowrap;overflow:hidden';
-  osk.appendChild(value);
-  OSK_ROWS.forEach(row => {
-    const rowEl = document.createElement('div');
-    rowEl.style.cssText = 'display:flex;gap:7px;justify-content:center;margin-top:7px';
-    (row === 'Espacio' || row === 'Listo' ? [row] : row.split('')).forEach(key => {
-      const b = document.createElement('button');
-      b.textContent = key; b.dataset.key = key;
-      b.style.cssText = 'flex:' + (key === 'Espacio' ? '4' : '1') + ';height:48px;border:0;border-radius:12px;font:600 18px system-ui,sans-serif;cursor:pointer';
-      b.addEventListener('click', () => pressOsk(key));
-      rowEl.appendChild(b);
-    });
-    osk.appendChild(rowEl);
+  value.setAttribute('aria-live', 'polite');
+  value.style.cssText = 'min-height:58px;margin-top:18px;padding:13px 20px;border-radius:14px;box-sizing:border-box;'
+    + 'background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);'
+    + 'font-size:22px;font-weight:300;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere';
+  const keys = document.createElement('div');
+  keys.dataset.oskKeys = '1';
+  keys.style.cssText = 'display:grid;gap:10px;margin-top:18px';
+  const actions = document.createElement('div');
+  actions.dataset.oskActions = '1';
+  actions.style.cssText = 'display:flex;justify-content:flex-end;gap:12px;margin-top:20px';
+  [['Cancelar', 'rgba(255,255,255,.12)'], ['Listo', 'rgba(255,255,255,.16)']].forEach(([label, base]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.dataset.oskFocus = '1';
+    b.dataset.oskBase = base;
+    b.style.cssText = 'padding:10px 20px;border:0;border-radius:22px;cursor:pointer;'
+      + 'font:400 15px Inter,"Segoe UI",system-ui,sans-serif;transition:transform .16s,background .16s,color .16s,box-shadow .16s';
+    b.addEventListener('click', closeOsk);
+    actions.appendChild(b);
   });
+  card.append(head, value, keys, actions);
+  osk.appendChild(card);
   document.body.appendChild(osk);
   oskIdx = 11;
-  paintOsk();
+  paintOskKeys();
 }
 function closeOsk() {
   osk?.remove(); osk = null;
@@ -438,13 +594,14 @@ function closeOsk() {
   oskTarget = null;
 }
 function moveOsk(dx, dy) {
-  const keys = [...osk.querySelectorAll('button')];
+  const keys = oskFocusables();
   const cur = keys[oskIdx]; if (!cur) return;
   const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
   let best = oskIdx, score = Infinity;
   keys.forEach((node, i) => {
     if (i === oskIdx) return;
     const r = node.getBoundingClientRect();
+    if (!r.width || !r.height) return;
     const vx = r.left + r.width / 2 - cx, vy = r.top + r.height / 2 - cy;
     const primary = dx ? vx * dx : vy * dy;
     if (primary <= 2) return;
@@ -453,32 +610,295 @@ function moveOsk(dx, dy) {
   });
   oskIdx = best; paintOsk();
 }
+function moveOskRow(dir) {
+  const rows = [...osk.querySelectorAll('[data-osk-row]')];
+  const current = oskFocusables()[oskIdx];
+  const rowIdx = rows.findIndex(row => row.contains(current));
+  if (rowIdx < 0) return;
+  const col = [...rows[rowIdx].children].indexOf(current);
+  const nextRow = rows[Math.max(0, Math.min(rowIdx + dir, rows.length - 1))];
+  const next = nextRow.children[Math.max(0, Math.min(col, nextRow.children.length - 1))];
+  oskIdx = oskFocusables().indexOf(next);
+  paintOsk();
+}
+
+// Desplegables y fechas con mando: selector propio estilo consola.
+// El <select> nativo no se abre con clic sintético, así que A sobre
+// un desplegable (día/mes/año de nacimiento, país, idioma…) abre esta
+// lista; cruceta/stick elige, A confirma, B cancela, LB/RB salta.
+function pickerShell(title, hint) {
+  picker = document.createElement('section');
+  picker.setAttribute('aria-label', title);
+  picker.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:grid;place-items:end center;'
+    + 'padding:34px 52px;background:rgba(3,5,9,.66);backdrop-filter:blur(10px);box-sizing:border-box;'
+    + 'color:#fff;font-family:Inter,"Segoe UI",system-ui,sans-serif';
+  const card = document.createElement('div');
+  card.style.cssText = 'width:min(720px,100%);max-height:82vh;display:flex;flex-direction:column;'
+    + 'padding:26px 30px 24px;border-radius:20px;box-sizing:border-box;'
+    + 'background:rgba(18,21,30,.96);box-shadow:0 24px 70px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.1)';
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:18px';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  h.style.cssText = 'margin:0;font-size:24px;font-weight:300';
+  const hintEl = document.createElement('span');
+  hintEl.textContent = hint;
+  hintEl.style.cssText = 'padding:5px 11px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,.22);'
+    + 'background:rgba(255,255,255,.06);font-size:12px;letter-spacing:.6px;color:rgba(255,255,255,.78)';
+  head.append(h, hintEl);
+  const body = document.createElement('div');
+  body.dataset.pickerBody = '1';
+  body.style.cssText = 'margin-top:18px;overflow-y:auto;min-height:0';
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;justify-content:flex-end;gap:12px;margin-top:20px';
+  [['Cancelar', false], ['Listo', true]].forEach(([label, done]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.style.cssText = 'padding:10px 20px;border:0;border-radius:22px;cursor:pointer;color:#fff;'
+      + 'background:rgba(255,255,255,' + (done ? '.16' : '.12') + ');'
+      + 'font:400 15px Inter,"Segoe UI",system-ui,sans-serif';
+    b.addEventListener('click', () => done ? confirmPicker() : closePicker());
+    actions.appendChild(b);
+  });
+  card.append(head, body, actions);
+  picker.appendChild(card);
+  document.body.appendChild(picker);
+  return body;
+}
+function pickerItems() {
+  return picker ? [...picker.querySelectorAll('[data-picker-item]')] : [];
+}
+function paintPicker() {
+  if (!picker) return;
+  if (pickerKind === 'date') {
+    [...picker.querySelectorAll('[data-picker-field]')].forEach((box, i) => {
+      const focused = i === pickerIdx;
+      box.style.background = focused ? '#f4f4f6' : 'rgba(255,255,255,.08)';
+      box.style.color = focused ? '#111' : '#fff';
+      box.style.boxShadow = focused ? '0 0 0 2px #fff,0 8px 24px rgba(0,0,0,.45)' : 'inset 0 0 0 1px rgba(255,255,255,.16)';
+      box.querySelector('[data-picker-value]').textContent =
+        String(pickerFields[i].value).padStart(pickerFields[i].pad, '0');
+    });
+    return;
+  }
+  pickerItems().forEach((b, i) => {
+    const focused = i === pickerIdx;
+    b.style.background = focused ? '#f4f4f6' : 'rgba(255,255,255,.07)';
+    b.style.color = focused ? '#111' : (b.disabled ? 'rgba(255,255,255,.35)' : '#fff');
+    b.style.boxShadow = focused ? '0 0 0 2px #fff,0 8px 24px rgba(0,0,0,.45)' : '';
+    if (focused) { b.style.scrollMargin = '14px'; b.scrollIntoView({ block: 'nearest' }); }
+  });
+}
+function closePicker() {
+  const target = pickerTarget;
+  picker?.remove(); picker = null; pickerTarget = null; pickerKind = ''; pickerFields = [];
+  if (target && document.contains(target)) { target.focus({ preventScroll: true }); markFocus(target); }
+}
+function movePicker(delta) {
+  if (pickerKind === 'date') return;
+  const items = pickerItems();
+  let next = pickerIdx;
+  do { next = Math.max(0, Math.min(next + Math.sign(delta), items.length - 1)); }
+  while (items[next]?.disabled && next > 0 && next < items.length - 1);
+  if (Math.abs(delta) > 1) {
+    next = Math.max(0, Math.min(pickerIdx + delta, items.length - 1));
+    while (items[next]?.disabled && next > 0) next--;
+  }
+  pickerIdx = next;
+  paintPicker();
+}
+function fieldLabel(elm, fallback) {
+  if (elm.getAttribute?.('aria-label')) return elm.getAttribute('aria-label');
+  const label = elm.labels?.[0];
+  if (label) {
+    // La etiqueta puede envolver el control: fuera su texto/opciones.
+    const clone = label.cloneNode(true);
+    clone.querySelectorAll('select,input,textarea,button').forEach(n => n.remove());
+    const text = clone.textContent.replace(/\s+/g, ' ').trim();
+    if (text) return text;
+  }
+  return elm.name || fallback;
+}
+function openSelectPicker(select) {
+  if (picker) return;
+  pickerTarget = select;
+  pickerKind = 'select';
+  const body = pickerShell(fieldLabel(select, 'Elige una opción'),
+    'LB/RB salta · A elige · B cancela');
+  let lastGroup = null;
+  [...select.options].forEach((option, i) => {
+    const group = option.parentElement?.tagName === 'OPTGROUP' ? option.parentElement.label : '';
+    if (group && group !== lastGroup) {
+      lastGroup = group;
+      const gh = document.createElement('div');
+      gh.textContent = group;
+      gh.style.cssText = 'padding:14px 18px 6px;font-size:13px;letter-spacing:.8px;color:rgba(255,255,255,.55)';
+      body.appendChild(gh);
+    }
+    const b = document.createElement('button');
+    b.dataset.pickerItem = '1';
+    b.dataset.optionIndex = String(i);
+    b.disabled = option.disabled;
+    b.textContent = (option.selected ? '✓ ' : '') + (option.text || option.value);
+    b.style.cssText = 'display:block;width:100%;text-align:left;padding:15px 18px;margin-top:8px;'
+      + 'border:0;border-radius:12px;cursor:pointer;font:300 20px Inter,"Segoe UI",system-ui,sans-serif;'
+      + 'transition:background .14s,color .14s,box-shadow .14s';
+    b.addEventListener('click', () => { pickerIdx = pickerItems().indexOf(b); choosePickerItem(); });
+    body.appendChild(b);
+  });
+  const items = pickerItems();
+  const selected = items.findIndex(b => select.options[Number(b.dataset.optionIndex)]?.selected && !b.disabled);
+  pickerIdx = selected >= 0 ? selected : Math.max(0, items.findIndex(b => !b.disabled));
+  paintPicker();
+}
+function choosePickerItem() {
+  if (pickerKind === 'date') { confirmPicker(); return; }
+  const item = pickerItems()[pickerIdx];
+  if (!item || item.disabled || !pickerTarget) return;
+  const option = pickerTarget.options[Number(item.dataset.optionIndex)];
+  if (pickerTarget.multiple) {
+    option.selected = !option.selected;
+    item.textContent = (option.selected ? '✓ ' : '') + (option.text || option.value);
+    pickerTarget.dispatchEvent(new Event('input', { bubbles: true }));
+    pickerTarget.dispatchEvent(new Event('change', { bubbles: true }));
+    paintPicker();
+    return;
+  }
+  pickerTarget.selectedIndex = Number(item.dataset.optionIndex);
+  pickerTarget.dispatchEvent(new Event('input', { bubbles: true }));
+  pickerTarget.dispatchEvent(new Event('change', { bubbles: true }));
+  closePicker();
+}
+function daysInMonth(year, month) { return new Date(year, month, 0).getDate(); }
+function openDatePicker(input) {
+  if (picker) return;
+  pickerTarget = input;
+  pickerKind = 'date';
+  const type = (input.type || 'date').toLowerCase();
+  const v = input.value || '';
+  const num = (re, fallback) => { const m = v.match(re); return m ? Number(m[1]) : fallback; };
+  const F = (label, value, min, max, pad = 2) => ({ label, value, min, max, pad });
+  if (type === 'time') {
+    pickerFields = [F('Hora', num(/^(\d{1,2}):/, 0), 0, 23), F('Minuto', num(/:(\d{2})/, 0), 0, 59)];
+  } else if (type === 'month') {
+    pickerFields = [F('Mes', num(/-(\d{2})$/, 1), 1, 12), F('Año', num(/^(\d{4})-/, 2000), 1900, 2100, 4)];
+  } else if (type === 'week') {
+    pickerFields = [F('Semana', num(/-W(\d{2})$/, 1), 1, 53), F('Año', num(/^(\d{4})-/, 2000), 1900, 2100, 4)];
+  } else if (type === 'datetime-local') {
+    pickerFields = [F('Día', num(/-(\d{2})T/, 1), 1, 31), F('Mes', num(/^\d{4}-(\d{2})-/, 1), 1, 12),
+      F('Año', num(/^(\d{4})-/, 2000), 1900, 2100, 4),
+      F('Hora', num(/T(\d{1,2}):/, 0), 0, 23), F('Minuto', num(/:(\d{2})/, 0), 0, 59)];
+  } else {
+    pickerFields = [F('Día', num(/-(\d{2})$/, 1), 1, 31), F('Mes', num(/^\d{4}-(\d{2})-/, 1), 1, 12),
+      F('Año', num(/^(\d{4})-/, 2000), 1900, 2100, 4)];
+  }
+  const body = pickerShell(fieldLabel(input, type === 'time' ? 'Hora' : 'Fecha'),
+    '← → campo · ↑ ↓ cambia · A listo · B cancela');
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:12px;justify-content:center;flex-wrap:wrap';
+  pickerFields.forEach(field => {
+    const box = document.createElement('div');
+    box.dataset.pickerField = '1';
+    box.style.cssText = 'min-width:118px;padding:18px 14px;border-radius:14px;text-align:center;'
+      + 'transition:background .14s,color .14s,box-shadow .14s';
+    const value = document.createElement('div');
+    value.dataset.pickerValue = '1';
+    value.style.cssText = 'font-size:38px;font-weight:300;line-height:1.1';
+    const label = document.createElement('div');
+    label.textContent = field.label;
+    label.style.cssText = 'margin-top:6px;font-size:13px;letter-spacing:.8px;opacity:.65';
+    box.append(value, label);
+    row.appendChild(box);
+  });
+  body.appendChild(row);
+  pickerIdx = 0;
+  paintPicker();
+}
+function adjustPickerField(delta) {
+  const field = pickerFields[pickerIdx];
+  if (!field) return;
+  field.value += delta;
+  if (field.value > field.max) field.value = field.min;
+  if (field.value < field.min) field.value = field.max;
+  // Día válido para el mes/año elegidos (febrero, años bisiestos).
+  const day = pickerFields.find(f => f.label === 'Día');
+  const month = pickerFields.find(f => f.label === 'Mes');
+  const year = pickerFields.find(f => f.label === 'Año');
+  if (day && month && year) day.value = Math.min(day.value, daysInMonth(year.value, month.value));
+  paintPicker();
+}
+function confirmPicker() {
+  if (pickerKind === 'select') {
+    if (pickerTarget?.multiple) closePicker();
+    else choosePickerItem();
+    return;
+  }
+  if (pickerKind !== 'date' || !pickerTarget) { closePicker(); return; }
+  const get = label => pickerFields.find(f => f.label === label)?.value;
+  const pad = (n, len = 2) => String(n).padStart(len, '0');
+  const type = (pickerTarget.type || 'date').toLowerCase();
+  let value = '';
+  if (type === 'time') value = pad(get('Hora')) + ':' + pad(get('Minuto'));
+  else if (type === 'month') value = pad(get('Año'), 4) + '-' + pad(get('Mes'));
+  else if (type === 'week') value = pad(get('Año'), 4) + '-W' + pad(get('Semana'));
+  else if (type === 'datetime-local')
+    value = pad(get('Año'), 4) + '-' + pad(get('Mes')) + '-' + pad(get('Día'))
+      + 'T' + pad(get('Hora')) + ':' + pad(get('Minuto'));
+  else value = pad(get('Año'), 4) + '-' + pad(get('Mes')) + '-' + pad(get('Día'));
+  setInputValue(pickerTarget, value);
+  closePicker();
+}
+function adjustRange(input, dir) {
+  const step = parseFloat(input.step) || 1;
+  const min = parseFloat(input.min) || 0;
+  const max = Number.isFinite(parseFloat(input.max)) ? parseFloat(input.max) : 100;
+  const next = Math.max(min, Math.min(max, (parseFloat(input.value) || 0) + dir * step));
+  setInputValue(input, String(next));
+  markFocus(input);
+}
+
 function focusSearch() {
   const input = document.querySelector('input[type="search"],input[placeholder*="Buscar" i],input[placeholder*="Search" i],input[type="text"]');
   if (input) { focusElm(input); openOsk(input); }
 }
 
 function directionAction(dir) {
+  if (picker) {
+    if (pickerKind === 'date') {
+      if (dir === 'Left') pickerIdx = Math.max(0, pickerIdx - 1);
+      else if (dir === 'Right') pickerIdx = Math.min(pickerFields.length - 1, pickerIdx + 1);
+      else adjustPickerField(dir === 'Up' ? 1 : -1);
+      paintPicker();
+    } else movePicker(dir === 'Down' || dir === 'Right' ? 1 : -1);
+    return;
+  }
   if (osk) {
     moveOsk(dir === 'Left' ? -1 : dir === 'Right' ? 1 : 0,
       dir === 'Up' ? -1 : dir === 'Down' ? 1 : 0);
     return;
   }
   cursorMode = false;
-  if (isYouTubeTv) send(dir);
-  else spatialMove(dir);
+  if (isYouTubeTv) { send(dir); return; }
+  const current = outlined && document.contains(outlined) ? outlined : document.activeElement;
+  if (current?.tagName === 'INPUT' && current.type === 'range' && (dir === 'Left' || dir === 'Right')) {
+    adjustRange(current, dir === 'Right' ? 1 : -1);
+    return;
+  }
+  spatialMove(dir);
 }
 function acceptAction() {
-  if (osk) { pressOsk(osk.querySelectorAll('button')[oskIdx]?.dataset.key); return; }
+  if (picker) { choosePickerItem(); return; }
+  if (osk) { oskFocusables()[oskIdx]?.click(); return; }
   if (cursorMode && performance.now() < cursorVisibleUntil && clickCursor()) return;
+  if (isYouTubeTv) { send('Return'); return; }
   const active = document.activeElement;
-  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
-    openOsk(active); return;
-  }
-  if (isYouTubeTv) send('Return');
-  else if (outlined && document.contains(outlined)) activate(outlined);
+  if (outlined && document.contains(outlined)) activate(outlined);
   else if (active && active !== document.body) activate(active);
-  else focusElm(focusables()[0]);
+  else {
+    const items = focusables();
+    focusElm(items.find(elm => elm.closest('[role="dialog"],[aria-modal="true"],dialog'))
+      || items.find(elm => elm.closest('main,[role="main"]')) || items[0]);
+  }
 }
 
 function pulse(key, down, fn, repeat = true, strength = 1) {
@@ -503,7 +923,7 @@ function poll() {
     // Stick derecho: cursor virtual preciso con imán (moveCursor).
     // Inclinación leve = lento y fino; a fondo = rápido.
     const rx = axis(2), ry = axis(3);
-    if (Math.abs(rx) > .14 || Math.abs(ry) > .14) {
+    if (!osk && !picker && (Math.abs(rx) > .14 || Math.abs(ry) > .14)) {
       const speed = cursorSnap ? 9 : 17;
       moveCursor(rx * Math.abs(rx) * speed, ry * Math.abs(ry) * speed);
     } else paintCursor();
@@ -516,7 +936,7 @@ function poll() {
     pulse('Right', b(15) || (horiz && lx > 0), () => directionAction('Right'), true, Math.abs(lx));
     // Vertical a fondo y sostenido: desplazamiento suave del contenedor
     // real de la app (Spotify/Netflix), con el foco siguiéndolo.
-    const deepScroll = !osk && !isYouTubeTv && Math.abs(ly) > .8 && Math.abs(ly) > Math.abs(lx);
+    const deepScroll = !osk && !picker && !isYouTubeTv && Math.abs(ly) > .8 && Math.abs(ly) > Math.abs(lx);
     if (deepScroll) {
       if (!scrollHoldSince) scrollHoldSince = now;
       if (now - scrollHoldSince > 320) smoothScrollStick(ly * Math.abs(ly) * 30);
@@ -524,15 +944,16 @@ function poll() {
     const vertFocus = vert && !(deepScroll && now - scrollHoldSince > 320);
     pulse('Up', b(12) || (vertFocus && ly < 0), () => directionAction('Up'), true, Math.abs(ly));
     pulse('Down', b(13) || (vertFocus && ly > 0), () => directionAction('Down'), true, Math.abs(ly));
-    pulse('lb', b(4), () => { if (!osk) { if (isYouTubeTv) send('PageUp'); else pageScroll(-1); } }, false);
-    pulse('rb', b(5), () => { if (!osk) { if (isYouTubeTv) send('PageDown'); else pageScroll(1); } }, false);
-    pulse('lt', b(6), () => { if (!osk) playbackAction('prev'); }, false);
-    pulse('rt', b(7), () => { if (!osk) playbackAction('next'); }, false);
+    pulse('lb', b(4), () => { if (picker) movePicker(-10); else if (osk) moveOskRow(-1); else if (isYouTubeTv) send('PageUp'); else pageScroll(-1); }, false);
+    pulse('rb', b(5), () => { if (picker) movePicker(10); else if (osk) moveOskRow(1); else if (isYouTubeTv) send('PageDown'); else pageScroll(1); }, false);
+    pulse('lt', b(6), () => { if (pickerKind === 'date') adjustPickerField(-10); else if (!osk && !picker) playbackAction('prev'); }, false);
+    pulse('rt', b(7), () => { if (pickerKind === 'date') adjustPickerField(10); else if (!osk && !picker) playbackAction('next'); }, false);
     pulse('guide', b(16), () => send('guide'), false);
-    pulse('y', b(3), () => { if (osk) pressOsk('⌫'); else focusSearch(); }, false);
+    pulse('y', b(3), () => { if (picker) { pickerIdx = 0; paintPicker(); } else if (osk) pressOsk('⌫'); else focusSearch(); }, false);
     pulse('x', b(2), () => {
-      if (osk) pressOsk('Espacio');
-      else playbackAction('toggle');
+      if (picker && pickerKind !== 'date') { pickerIdx = pickerItems().length - 1; paintPicker(); }
+      else if (osk) pressOsk('Espacio');
+      else if (!picker) playbackAction('toggle');
     }, false);
     const accept = b(0);
     if (accept && !acceptDown) acceptAction();
@@ -546,7 +967,8 @@ function poll() {
     }
     if (!back && backSince) {
       if (!backClosed) {
-        if (osk) closeOsk();
+        if (picker) closePicker();
+        else if (osk) closeOsk();
         else send('Escape');
       }
       backSince = 0;
@@ -561,10 +983,20 @@ window.addEventListener('keydown', e => {
   const dir = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' }[e.key];
   const active = document.activeElement;
   const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+  if (picker) {
+    if (dir) { e.preventDefault(); directionAction(dir); }
+    else if (e.key === 'Enter') { e.preventDefault(); acceptAction(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closePicker(); }
+    else if (e.key === 'PageDown') { e.preventDefault(); movePicker(10); }
+    else if (e.key === 'PageUp') { e.preventDefault(); movePicker(-10); }
+    return;
+  }
   if (osk) {
     if (dir) { e.preventDefault(); directionAction(dir); }
     else if (e.key === 'Enter') { e.preventDefault(); acceptAction(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeOsk(); }
+    else if (e.key === 'Backspace') { e.preventDefault(); pressOsk('⌫'); }
+    else if (e.key.length === 1) { e.preventDefault(); pressOsk(e.key); }
     return;
   }
   if (isYouTubeTv) return;

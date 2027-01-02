@@ -127,7 +127,6 @@
             <button class="pillbtn primary" id="welcome-create-ok">Crear y entrar</button>
           </div>
           <p class="welcome-create-error" id="welcome-create-error" role="alert"></p>
-          <div class="osk boot-osk" id="welcome-osk" hidden><div id="welcome-osk-value"></div><div id="welcome-osk-keys"></div></div>
         </div>
         <div class="boot-hint" id="welcome-hint">Elige tu usuario con ← → y pulsa Enter o el botón del mando</div>
       </div>`;
@@ -139,8 +138,16 @@
       phase: Math.random() * Math.PI * 2
     }));
     let entered = false, wraf = 0, users = [], activeId = '', selIdx = 0, creating = false;
-    let chosenPreset = 'azul', padCooldown = 0, createIdx = 0, bootKeyboard = false, bootKeyIdx = 11;
+    let chosenPreset = 'azul', padCooldown = 0, createIdx = 0, bootKeyboard = false;
     const usersBox = boot.querySelector('#welcome-users');
+    // El mismo teclado de Buscar (osk.js), como ventana encima del
+    // crear usuario: misma tarjeta, filas, foco y navegación con mando.
+    const welcomeKeyboard = window.LauncherKeyboard.create({
+      id: 'welcome-osk',
+      onDone: () => { bootKeyboard = false; createIdx = 0; paintCreateFocus(); },
+      onCancel: () => { bootKeyboard = false; createIdx = 0; paintCreateFocus(); }
+    });
+    boot.append(welcomeKeyboard.element);
 
     function paintUsers() {
       usersBox.replaceChildren();
@@ -206,55 +213,13 @@
       });
       if (best !== createIdx) { createIdx = best; paintCreateFocus(); }
     }
-    const BOOT_KEYS = ['1234567890','qwertyuiop','asdfghjklñ','zxcvbnm⌫','Espacio','Listo'];
-    function paintBootKeyboard() {
-      const box = boot.querySelector('#welcome-osk-keys'); box.replaceChildren();
-      boot.querySelector('#welcome-osk-value').textContent = boot.querySelector('#welcome-new-name').value || ' ';
-      const keys = [];
-      BOOT_KEYS.forEach(row => {
-        const rowEl = document.createElement('div'); rowEl.className = 'osk-row';
-        (row === 'Espacio' || row === 'Listo' ? [row] : row.split('')).forEach(key => {
-          const b = document.createElement('button');
-          b.className = 'osk-key' + (key === 'Espacio' ? ' wide' : '');
-          b.textContent = key; b.dataset.key = key;
-          b.addEventListener('click', () => pressBootKey(key));
-          rowEl.append(b); keys.push(b);
-        });
-        box.append(rowEl);
-      });
-      keys.forEach((b, i) => b.classList.toggle('focused', i === bootKeyIdx));
-    }
-    function pressBootKey(key) {
-      const input = boot.querySelector('#welcome-new-name');
-      if (key === 'Listo') { bootKeyboard = false; boot.querySelector('#welcome-osk').hidden = true; createIdx = 0; paintCreateFocus(); return; }
-      if (key === '⌫') input.value = input.value.slice(0, -1);
-      else if (key === 'Espacio') input.value += ' ';
-      else input.value += key;
-      paintBootKeyboard();
-    }
-    function moveBootKeyboard(dx, dy) {
-      const keys = [...boot.querySelectorAll('#welcome-osk-keys .osk-key')];
-      const cur = keys[bootKeyIdx]; if (!cur) return;
-      const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
-      let best = bootKeyIdx, score = Infinity;
-      keys.forEach((node, i) => {
-        if (i === bootKeyIdx) return;
-        const r = node.getBoundingClientRect();
-        const vx = r.left + r.width / 2 - cx, vy = r.top + r.height / 2 - cy;
-        const primary = dx ? vx * dx : vy * dy;
-        if (primary <= 2) return;
-        const value = primary + (dx ? Math.abs(vy) : Math.abs(vx)) * 2.4;
-        if (value < score) { score = value; best = i; }
-      });
-      if (best !== bootKeyIdx) { bootKeyIdx = best; paintBootKeyboard(); }
-    }
+    function pressBootKey(key) { welcomeKeyboard.press(key); }
     function activateCreate() {
       const node = createFocusables()[createIdx];
       if (!node) return;
       if (node.id === 'welcome-new-name') {
-        bootKeyboard = true; bootKeyIdx = 11;
-        boot.querySelector('#welcome-osk').hidden = false;
-        paintBootKeyboard();
+        bootKeyboard = true;
+        welcomeKeyboard.open(node, 'Nombre del usuario');
       } else node.click();
     }
     function openCreate() {
@@ -267,7 +232,7 @@
       if (!document.body.classList.contains('controller-active')) boot.querySelector('#welcome-new-name').focus();
     }
     function closeCreate() {
-      creating = false; bootKeyboard = false;
+      creating = false; bootKeyboard = false; welcomeKeyboard.hide();
       usersBox.hidden = false;
       boot.querySelector('#welcome-create').hidden = true;
       boot.querySelector('#welcome-hint').textContent = 'Elige tu usuario con ← → y pulsa Enter o el botón del mando';
@@ -284,6 +249,12 @@
       sessionStorage.setItem('bootSeen', '1');
       location.reload();
     }
+    boot.querySelector('#welcome-new-name').addEventListener('click', event => {
+      if (!document.body.classList.contains('controller-active')) return;
+      event.preventDefault();
+      bootKeyboard = true;
+      welcomeKeyboard.open(event.currentTarget, 'Nombre del usuario');
+    });
     boot.querySelector('#welcome-create-cancel').addEventListener('click', closeCreate);
     boot.querySelector('#welcome-create-ok').addEventListener('click', () => createUser(false));
     boot.querySelector('#welcome-create-photo').addEventListener('click', () => createUser(true));
@@ -319,12 +290,12 @@
       event.preventDefault(); event.stopPropagation();
       if (creating) {
         if (bootKeyboard) {
-          if (event.key === 'ArrowRight') moveBootKeyboard(1, 0);
-          else if (event.key === 'ArrowLeft') moveBootKeyboard(-1, 0);
-          else if (event.key === 'ArrowDown') moveBootKeyboard(0, 1);
-          else if (event.key === 'ArrowUp') moveBootKeyboard(0, -1);
-          else if (event.key === 'Enter') pressBootKey(boot.querySelectorAll('#welcome-osk-keys .osk-key')[bootKeyIdx]?.dataset.key);
-          else if (event.key === 'Escape') pressBootKey('Listo');
+          if (event.key === 'ArrowRight') welcomeKeyboard.move(1, 0);
+          else if (event.key === 'ArrowLeft') welcomeKeyboard.move(-1, 0);
+          else if (event.key === 'ArrowDown') welcomeKeyboard.move(0, 1);
+          else if (event.key === 'ArrowUp') welcomeKeyboard.move(0, -1);
+          else if (event.key === 'Enter') welcomeKeyboard.pressFocused();
+          else if (event.key === 'Escape') welcomeKeyboard.close(false);
           else if (event.key === 'Backspace') pressBootKey('⌫');
           else if (event.key.length === 1) pressBootKey(event.key);
         } else if (event.key === 'ArrowRight') moveCreate(1, 0);
@@ -379,20 +350,25 @@
         if (pad.buttons.some(b => b.pressed) || Math.abs(axisX) > .45 || Math.abs(axisY) > .45)
           document.body.classList.add('controller-active');
         if (now > padCooldown) {
-          const left = pad.buttons[14]?.pressed || axisX < -.5 || pad.buttons[4]?.pressed;
-          const right = pad.buttons[15]?.pressed || axisX > .5 || pad.buttons[5]?.pressed;
+          const bumperLeft = pad.buttons[4]?.pressed;
+          const bumperRight = pad.buttons[5]?.pressed;
+          const left = pad.buttons[14]?.pressed || axisX < -.5 || (!bootKeyboard && bumperLeft);
+          const right = pad.buttons[15]?.pressed || axisX > .5 || (!bootKeyboard && bumperRight);
           const up = pad.buttons[12]?.pressed || axisY < -.5;
           const down = pad.buttons[13]?.pressed || axisY > .5;
           const accept = pad.buttons[0]?.pressed;
           const back = pad.buttons[1]?.pressed;
           if (creating && bootKeyboard) {
-            if (left) { moveBootKeyboard(-1, 0); padCooldown = now + 190; }
-            else if (right) { moveBootKeyboard(1, 0); padCooldown = now + 190; }
-            else if (up) { moveBootKeyboard(0, -1); padCooldown = now + 190; }
-            else if (down) { moveBootKeyboard(0, 1); padCooldown = now + 190; }
+            if (bumperLeft) { welcomeKeyboard.moveRow(-1); padCooldown = now + 220; }
+            else if (bumperRight) { welcomeKeyboard.moveRow(1); padCooldown = now + 220; }
+            else if (left) { welcomeKeyboard.move(-1, 0); padCooldown = now + 190; }
+            else if (right) { welcomeKeyboard.move(1, 0); padCooldown = now + 190; }
+            else if (up) { welcomeKeyboard.move(0, -1); padCooldown = now + 190; }
+            else if (down) { welcomeKeyboard.move(0, 1); padCooldown = now + 190; }
             else if (pad.buttons[3]?.pressed) { pressBootKey('⌫'); padCooldown = now + 220; }
-            else if (accept) { pressBootKey(boot.querySelectorAll('#welcome-osk-keys .osk-key')[bootKeyIdx]?.dataset.key); padCooldown = now + 260; }
-            else if (back) { pressBootKey('Listo'); padCooldown = now + 300; }
+            else if (pad.buttons[2]?.pressed) { pressBootKey('Espacio'); padCooldown = now + 220; }
+            else if (accept) { welcomeKeyboard.pressFocused(); padCooldown = now + 260; }
+            else if (back) { welcomeKeyboard.close(false); padCooldown = now + 300; }
           } else if (creating) {
             if (left) { moveCreate(-1, 0); padCooldown = now + 190; }
             else if (right) { moveCreate(1, 0); padCooldown = now + 190; }
