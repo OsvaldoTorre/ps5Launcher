@@ -98,6 +98,35 @@
     if (tab === 'media') return [tab, zone, mainTabIdx, mediaIdx, mediaCardIdx, mediaBtn].join(':');
     return [tab, zone, mainTabIdx, sel, btn, previewIndex, widgetIdx].join(':');
   }
+  const bootActive = () => document.body.classList.contains('booting') || !!document.querySelector('#boot');
+  function setControllerMode(on) {
+    document.body.classList.toggle('controller-active', !!on);
+  }
+  addEventListener('mousemove', () => setControllerMode(false), { passive: true });
+  addEventListener('gamepadconnected', () => setControllerMode(true));
+  function ensureVisible(node) {
+    if (!node) return;
+    node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+  }
+  function spatialIndex(nodes, current, dx, dy) {
+    if (!nodes.length) return current;
+    const cur = nodes[clamp(current, 0, nodes.length - 1)];
+    if (!cur) return 0;
+    const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+    let best = current, bestScore = Infinity;
+    nodes.forEach((node, i) => {
+      if (i === current || node.disabled || node.hidden) return;
+      const r = node.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const vx = r.left + r.width / 2 - cx, vy = r.top + r.height / 2 - cy;
+      const primary = dx ? vx * dx : vy * dy;
+      if (primary <= 2) return;
+      const secondary = dx ? Math.abs(vy) : Math.abs(vx);
+      const score = primary + secondary * 2.4;
+      if (score < bestScore) { bestScore = score; best = i; }
+    });
+    return best;
+  }
   function setBackground(background) {
     const next = layers[1 - cur];
     next.style.background = background;
@@ -410,7 +439,8 @@
     stopMediaTrailer();
     if (app.guide) { openTvGuide(); return; }
     toast(`Abriendo ${app.name}…`);
-    const r = app.folder ? await window.api.openMediaFolder(app.folder) : await window.api.openMediaApp(app.id);
+    if (app.folder) { openLocalMedia(app.folder, app.name); return; }
+    const r = await window.api.openMediaApp(app.id);
     if (!r.ok) toast(r.error || 'No se pudo abrir.');
   }
   function renderMedia() {
@@ -442,7 +472,7 @@
       ['Videos', mediaCounts.videos != null ? `${mediaCounts.videos} en tu carpeta` : 'Tu carpeta de videos', 'Reproduce lo que tengas guardado.', () => openMediaApp(MEDIA_APPS.find(a => a.id === 'videos'))],
       ['Música', mediaCounts.music != null ? `${mediaCounts.music} en tu carpeta` : 'Tu carpeta de música', 'Escucha tu biblioteca local.', () => openMediaApp(MEDIA_APPS.find(a => a.id === 'music'))],
       ['Capturas', mediaCounts.pictures != null ? `${mediaCounts.pictures} en tu carpeta` : 'Tu carpeta de imágenes', 'Mira tus capturas y fotos.', () => openMediaApp(MEDIA_APPS.find(a => a.id === 'pictures'))],
-      ['Descargas', mediaCounts.downloads != null ? `${mediaCounts.downloads} en tu carpeta` : 'Tu carpeta de descargas', 'Todo lo que bajaste a esta PC.', () => window.api.openMediaFolder('downloads')]
+      ['Descargas', mediaCounts.downloads != null ? `${mediaCounts.downloads} en tu carpeta` : 'Tu carpeta de descargas', 'Todo lo que bajaste a esta PC.', () => openLocalMedia('downloads', 'Descargas')]
     ];
     const box = $('#media-cards');
     box.replaceChildren();
@@ -490,7 +520,7 @@
     const app = MEDIA_APPS[mediaIdx];
     if (!app) { openAllApps(); return; }
     if (zone === 'media-actions' && mediaBtn === 1) {
-      window.api.openMediaFolder(app.folder || 'downloads').then(r => { if (!r.ok) toast(r.error); });
+      openLocalMedia(app.folder || 'downloads', app.folder ? app.name : 'Descargas');
       return;
     }
     openMediaApp(app);
@@ -891,6 +921,14 @@
         : exploreZone === 'header' && exploreHeaderIdx === i + 1;
       button.classList.toggle('controller-focus', focused);
     });
+    const exploreSig = exploreFilter + '|' + visible.map(x => x.store + ':' + (x.url || x.title)).join('|');
+    if (exploreGrid.dataset.sig === exploreSig && exploreGrid.children.length) {
+      [...exploreGrid.querySelectorAll('.explore-card')].forEach((card, i) =>
+        card.classList.toggle('focused', exploreZone === 'feed' && i === exploreIndex));
+      if (exploreZone === 'feed') ensureVisible(exploreGrid.children[exploreIndex]);
+      return;
+    }
+    exploreGrid.dataset.sig = exploreSig;
     exploreGrid.replaceChildren();
     visible.forEach((item, i) => {
       const card = el('button', 'explore-card' + (i === 0 ? ' featured' : '') + (exploreZone === 'feed' && i === exploreIndex ? ' focused' : ''));
@@ -913,7 +951,7 @@
       exploreGrid.append(card);
     });
     if (exploreZone === 'feed' && exploreGrid.children[exploreIndex])
-      exploreGrid.children[exploreIndex].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      ensureVisible(exploreGrid.children[exploreIndex]);
     exploreStatus.textContent = visible.length
       ? `${visible.length} novedades disponibles`
       : exploreLoaded ? 'No hay novedades disponibles para este filtro.' : 'Cargando novedades…';
@@ -996,6 +1034,14 @@
         || (zone === 'store' && storeZone === 'header' && storeHeaderIdx === i + 1)
       : storeZone === 'header' && storeHeaderIdx === i + 1));
     const grid = $('#store-grid');
+    const storeSig = storeFilter + '|' + visible.map(x => x.store + ':' + (x.url || x.title)).join('|');
+    if (grid.dataset.sig === storeSig && grid.children.length) {
+      [...grid.querySelectorAll('.store-deal-card')].forEach((card, i) =>
+        card.classList.toggle('focused', storeZone === 'feed' && i === storeIndex));
+      if (storeZone === 'feed') ensureVisible(grid.children[storeIndex]);
+      return;
+    }
+    grid.dataset.sig = storeSig;
     grid.replaceChildren();
     visible.forEach((item, i) => {
       const card = el('button', `store-deal-card ${item.kind}` + (i === 0 ? ' featured' : '') +
@@ -1028,7 +1074,7 @@
       grid.append(card);
     });
     if (storeZone === 'feed' && grid.children[storeIndex])
-      grid.children[storeIndex].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      ensureVisible(grid.children[storeIndex]);
     $('#store-status').textContent = visible.length
       ? `${visible.length} promociones disponibles`
       : storeLoaded ? 'No hay promociones disponibles para este filtro.' : 'Cargando ofertas y juegos gratis…';
@@ -1310,9 +1356,9 @@
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('active', b.dataset.s === stab));
     document.querySelectorAll('.stab').forEach(b => b.classList.toggle('controller-focus',
       active && lzone === 'tabs' && b.dataset.s === stab));
-    [...grid.querySelectorAll('.gtile')].forEach((t, i) => t.classList.toggle('sel', i === li));
-    sideTiles.forEach((t, i) => t.classList.toggle('sel', i === si));
-    storeCards.forEach((t, i) => t.classList.toggle('sel', i === storeIdx));
+    [...grid.querySelectorAll('.gtile')].forEach((t, i) => t.classList.toggle('sel', active && lzone === 'grid' && i === li));
+    sideTiles.forEach((t, i) => t.classList.toggle('sel', active && lzone === 'side' && i === si));
+    storeCards.forEach((t, i) => t.classList.toggle('sel', active && lzone === 'stores' && i === storeIdx));
     grid.style.transform = `translateY(${-Math.max(0, libPos(li).row - 1) * 206}px)`;
   }
   function setStab(s) {
@@ -1394,13 +1440,13 @@
       else activateTopAction(libHeaderIdx - 1);
     }
     else if (lzone === 'toolbar') {
-      if (libToolIdx === 0) $('#lib-search').focus();
+      if (libToolIdx === 0) openKeyboard($('#lib-search'), 'Buscar en tu biblioteca');
       else if (libToolIdx === 1) cycleSort();
       else if (libToolIdx === 2) rescan();
       else openGameForm();
     } else if (lzone === 'grid') launchFromLibrary(list[li]);
     else if (lzone === 'side') {
-      if (si === 0) { const r = await window.api.openMediaFolder('pictures'); if (!r.ok) toast(r.error); }
+      if (si === 0) openLocalMedia('pictures', 'Capturas y fotos');
       else openSettings('controllers');
     }
     else if (lzone === 'stores') {
@@ -1569,6 +1615,7 @@
     const pane = document.querySelector(`.profile-pane[data-ppane="${profileTab}"]`);
     overlayFocus = [$('#profile-avatar-btn'), $('#profile-name'), $('#profile-save'), $('#profile-close'),
       ...document.querySelectorAll('.profile-tab'),
+      $('#profile-switch-user'), $('#profile-create-user'), $('#profile-logout'),
       ...(pane ? pane.querySelectorAll('button') : [])].filter(Boolean);
     overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
     paintOverlayFocus();
@@ -1578,6 +1625,131 @@
     renderProfile();
     refreshProfileFocus();
   }));
+  // Teclado en pantalla para escribir con mando en cualquier campo.
+  let oskTarget = null, oskReturn = null, oskShift = false;
+  const OSK_ROWS = [
+    '1234567890'.split(''),
+    'qwertyuiop'.split(''),
+    'asdfghjklñ'.split(''),
+    ['⇧', ...'zxcvbnm'.split(''), '⌫'],
+    ['Espacio', '-', '_', '.', '@', 'Limpiar']
+  ];
+  function paintKeyboard() {
+    const box = $('#osk-keys'); box.replaceChildren();
+    $('#osk-value').textContent = oskTarget?.value || ' ';
+    const keys = [];
+    OSK_ROWS.forEach(row => {
+      const rowEl = el('div', 'osk-row');
+      row.forEach(key => {
+        const label = key.length === 1 && oskShift ? key.toUpperCase() : key;
+        const b = el('button', 'osk-key' + (key === 'Espacio' ? ' wide' : ''), label);
+        b.dataset.key = key;
+        b.addEventListener('click', () => pressKeyboardKey(key));
+        rowEl.append(b); keys.push(b);
+      });
+      box.append(rowEl);
+    });
+    overlayFocus = [...keys, $('#osk-cancel'), $('#osk-done')];
+    overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
+    paintOverlayFocus();
+  }
+  function pressKeyboardKey(key) {
+    if (!oskTarget) return;
+    if (key === '⇧') { oskShift = !oskShift; paintKeyboard(); return; }
+    if (key === '⌫') oskTarget.value = oskTarget.value.slice(0, -1);
+    else if (key === 'Limpiar') oskTarget.value = '';
+    else if (key === 'Espacio') oskTarget.value += ' ';
+    else oskTarget.value += oskShift ? key.toUpperCase() : key;
+    oskTarget.dispatchEvent(new Event('input', { bubbles: true }));
+    $('#osk-value').textContent = oskTarget.value || ' ';
+  }
+  function openKeyboard(target, title) {
+    if (!target || target.readOnly) { target?.focus(); return; }
+    oskTarget = target;
+    oskReturn = overlay;
+    oskShift = false;
+    $('#osk-title').textContent = title || target.placeholder || 'Escribir';
+    $('#osk').hidden = false;
+    overlay = 'osk';
+    overlayIdx = 11;
+    paintKeyboard();
+  }
+  function closeKeyboard(done) {
+    $('#osk').hidden = true;
+    const target = oskTarget;
+    oskTarget = null;
+    overlay = oskReturn;
+    oskReturn = null;
+    if (overlay === 'search') renderSearchResults(true);
+    else if (overlay === 'profile') refreshProfileFocus();
+    else if (overlay) {
+      const visible = document.querySelector('#' + overlay + ':not([hidden])');
+      overlayFocus = visible ? [...visible.querySelectorAll('input:not([readonly]), button:not(:disabled)')] : [];
+      overlayIdx = Math.max(0, overlayFocus.indexOf(target));
+      paintOverlayFocus();
+    } else if (target?.id === 'lib-search') {
+      libQuery = target.value; li = 0; buildGrid();
+      lzone = list.length ? 'grid' : 'toolbar'; renderLib();
+    }
+    if (done && target?.id === 'uf-name') $('#uf-save').focus();
+  }
+  $('#osk-cancel').addEventListener('click', () => closeKeyboard(false));
+  document.addEventListener('click', event => {
+    const input = event.target instanceof HTMLInputElement ? event.target : null;
+    if (input && !input.readOnly && document.body.classList.contains('controller-active') && overlay !== 'osk')
+      openKeyboard(input);
+  });
+  $('#osk-done').addEventListener('click', () => closeKeyboard(true));
+
+  // Galería local dentro del launcher: Videos, Música, Capturas y Descargas.
+  let localMediaItems = [], localMediaFolder = '';
+  function previewLocalMedia(item) {
+    const box = $('#local-media-preview'); box.replaceChildren();
+    if (!item) { box.append(el('p', '', 'No hay archivos aquí todavía.')); return; }
+    let media;
+    if (item.kind === 'image') { media = el('img', 'local-media-view'); media.src = item.url; media.alt = item.name; }
+    else if (item.kind === 'video') { media = el('video', 'local-media-view'); media.src = item.url; media.controls = true; media.autoplay = true; }
+    else if (item.kind === 'audio') { media = el('audio', 'local-media-audio'); media.src = item.url; media.controls = true; media.autoplay = true; }
+    else media = el('div', 'local-media-file', '▦');
+    box.append(media, el('h3', '', item.name),
+      el('p', '', item.kind === 'file' ? 'Pulsa A para abrirlo con su aplicación.' : 'Se reproduce dentro del launcher.'));
+  }
+  async function openLocalMedia(folder, title) {
+    stopMediaTrailer();
+    localMediaFolder = folder;
+    $('#local-media-title').textContent = title || 'Media';
+    $('#local-media-count').textContent = 'Cargando…';
+    $('#local-media').hidden = false;
+    overlay = 'local-media';
+    const grid = $('#local-media-grid'); grid.replaceChildren(el('p', 'search-empty', 'Cargando archivos…'));
+    let result = null;
+    try { result = await window.api.listMediaFolder(folder); } catch {}
+    localMediaItems = result?.ok ? (result.items || []) : [];
+    $('#local-media-count').textContent = localMediaItems.length + (localMediaItems.length === 1 ? ' archivo' : ' archivos');
+    grid.replaceChildren();
+    if (!localMediaItems.length) grid.append(el('p', 'search-empty', result?.error || 'Esta carpeta está vacía.'));
+    localMediaItems.forEach((item, i) => {
+      const b = el('button', 'local-media-item');
+      if (item.kind === 'image') { const img = el('img'); img.src = item.url; img.alt = ''; img.loading = 'lazy'; b.append(img); }
+      else b.append(el('span', 'local-media-glyph', item.kind === 'video' ? '▶' : item.kind === 'audio' ? '♫' : '▦'));
+      b.append(el('span', 'local-media-name', item.name));
+      b.addEventListener('mouseenter', () => { overlayIdx = i; paintOverlayFocus(); previewLocalMedia(item); });
+      b.addEventListener('click', async () => {
+        overlayIdx = i; paintOverlayFocus(); previewLocalMedia(item);
+        if (item.kind === 'file') {
+          const r = await window.api.openLocalFile(item.path);
+          if (!r?.ok) toast(r?.error || 'No se pudo abrir el archivo.');
+        }
+      });
+      grid.append(b);
+    });
+    overlayFocus = [...grid.querySelectorAll('.local-media-item'), $('#local-media-back')];
+    overlayIdx = 0;
+    paintOverlayFocus();
+    previewLocalMedia(localMediaItems[0]);
+  }
+  $('#local-media-back').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+
   function setOverlay(name, focusables) {
     overlay = name;
     overlayFocus = focusables.filter(Boolean);
@@ -1587,25 +1759,18 @@
   function paintOverlayFocus() {
     overlayFocus.forEach((node, i) => node.classList.toggle('focused', i === overlayIdx));
     const node = overlayFocus[overlayIdx];
-    if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    ensureVisible(node);
   }
   function moveOverlay(dx, dy) {
     if (overlay === 'settings') { moveSettings(dx, dy); return; }
     if (!overlayFocus.length) return;
-    if (overlay === 'allapps' && dy) {
-      overlayIdx = clamp(overlayIdx + dy * 5, 0, overlayFocus.length - 1);
-    } else if (overlay === 'search' && dy) {
-      overlayIdx = clamp(overlayIdx + dy * 4, 0, overlayFocus.length - 1);
-    } else if (overlay === 'cc' && dy) {
-      const cards = document.querySelectorAll('.cc-card').length;
-      overlayIdx = clamp(overlayIdx + dy * cards, 0, overlayFocus.length - 1);
-    } else {
-      const step = dx || dy;
-      if (step) overlayIdx = clamp(overlayIdx + step, 0, overlayFocus.length - 1);
-    }
+    const before = overlayIdx;
+    overlayIdx = spatialIndex(overlayFocus, overlayIdx, dx, dy);
     paintOverlayFocus();
     if (overlay === 'tvguide') paintTvPreview();
-    playScrollSound();
+    if (overlay === 'local-media' && overlayIdx < localMediaItems.length)
+      previewLocalMedia(localMediaItems[overlayIdx]);
+    if (overlayIdx !== before) playScrollSound();
   }
   function activateOverlay() {
     if (overlay === 'settings') {
@@ -1617,7 +1782,7 @@
     }
     const node = overlayFocus[overlayIdx];
     if (!node) return;
-    if (node.tagName === 'INPUT') node.focus();
+    if (node.tagName === 'INPUT') openKeyboard(node);
     else node.click();
   }
   function closeOverlay() {
@@ -1640,6 +1805,10 @@
     $('#all-apps').hidden = true;
     $('#tv-guide').hidden = true;
     $('#control-center').hidden = true;
+    $('#local-media').hidden = true;
+    $('#osk').hidden = true;
+    document.querySelectorAll('#local-media-preview video, #local-media-preview audio')
+      .forEach(m => { m.pause(); m.removeAttribute('src'); });
     ccPanel = null;
     overlay = null;
     overlayFocus = [];
@@ -1680,6 +1849,7 @@
     location.reload();
   }
   $('#profile-switch-user').addEventListener('click', showUserSelector);
+  $('#profile-logout').addEventListener('click', showUserSelector);
   $('#profile-create-user').addEventListener('click', () => openUserForm());
   // Crear usuario: nombre + avatar de formas/colores o foto propia.
   let ufPreset = 'azul';
@@ -1698,10 +1868,12 @@
     $('#uf-name').value = '';
     $('#uf-error').textContent = '';
     paintUserFormPresets();
+    $('#profile').hidden = true;
+    $('#settings').hidden = true;
     $('#userform').hidden = false;
     setOverlay('userform', [$('#uf-name'), ...document.querySelectorAll('#uf-avatar-choices .avatar-choice'),
       $('#uf-cancel'), $('#uf-photo'), $('#uf-save')]);
-    $('#uf-name').focus();
+    if (!document.body.classList.contains('controller-active')) $('#uf-name').focus();
   }
   async function createUserFromForm(withPhoto) {
     const name = $('#uf-name').value.trim();
@@ -1784,46 +1956,61 @@
 
 
   // ---------- Buscar y ajustes ----------
-  function renderSearchResults() {
-    const q = $('#search-input').value.trim().toLowerCase();
+  function renderSearchResults(keepFocus = false) {
+    const raw = $('#search-input').value;
+    const q = normalizeText(raw.trim());
     const box = $('#search-results');
     box.replaceChildren();
     $('#search-heading').textContent = q ? 'Resultados' : 'Tendencias';
-    const foundGames = all.filter(g => !q || g.title.toLowerCase().includes(q)).slice(0, 12);
-    const foundApps = MEDIA_APPS.filter(a => !q || a.name.toLowerCase().includes(q)).slice(0, q ? 8 : 4);
-    if (!foundGames.length && !foundApps.length) {
+    const matches = text => !q || normalizeText(text).includes(q);
+    const foundGames = all.filter(g => matches(g.title + ' ' + (STORE_NAME[g.store] || '') + ' ' +
+      (g.owners || []).map(o => STORE_NAME[o.store] || o.store).join(' '))).slice(0, q ? 18 : 8);
+    const foundApps = MEDIA_APPS.filter(a => matches(a.name + ' media')).slice(0, q ? 12 : 6);
+    const foundTv = TV_SERVICES.filter(a => matches(a.name + ' canales tv')).slice(0, q ? 5 : 0);
+    const foundExplore = exploreItems.filter(a => matches(a.title + ' ' + (STORE_NAME[a.store] || ''))).slice(0, q ? 8 : 0);
+    const foundStore = storeDeals.filter(a => matches(a.title + ' ' + (STORE_NAME[a.store] || '') + ' ofertas gratis')).slice(0, q ? 8 : 0);
+    const foundSettings = SETTINGS_CATS.filter(a => matches(a.name + ' ajustes')).slice(0, q ? 6 : 0);
+    if (!foundGames.length && !foundApps.length && !foundTv.length && !foundExplore.length &&
+        !foundStore.length && !foundSettings.length)
       box.append(el('p', 'search-empty', 'Nada coincide con tu búsqueda.'));
-    }
-    foundGames.forEach(g => {
+    const addCard = (title, meta, artBg, image, action) => {
       const cardBtn = el('button', 'search-card-item');
       const art = el('span', 'search-art');
-      art.style.background = g.hero ? `url("${g.hero}") center/cover, linear-gradient(145deg, ${g.colors[0]}, ${g.colors[1]})` : coverBg(g);
+      if (artBg) art.style.background = artBg;
+      if (image) art.append(image);
       const text = el('span', 'search-text');
-      text.append(el('div', 's-title', g.title),
-        el('div', 's-meta', (STORE_NAME[g.store] || 'Local') + ' · ' + (isInstalled(g) ? 'Instalado' : 'No instalado')));
+      text.append(el('div', 's-title', title), el('div', 's-meta', meta));
       cardBtn.append(art, text);
-      cardBtn.addEventListener('click', () => {
+      cardBtn.addEventListener('click', action);
+      box.append(cardBtn);
+    };
+    foundGames.forEach(g => addCard(g.title,
+      [...new Set([g.store, ...(g.owners || []).map(o => o.store)])]
+        .map(x => STORE_NAME[x] || x).join(' · ') + ' · ' + (isInstalled(g) ? 'Instalado' : 'No instalado'),
+      g.hero ? `url("${g.hero}") center/cover, linear-gradient(145deg, ${g.colors[0]}, ${g.colors[1]})` : coverBg(g), null,
+      () => {
         closeOverlay();
         const i = games.indexOf(g);
         if (i >= 0) { setTab('games'); sel = i + GAME_OFFSET; zone = 'row'; render(true); }
         else launchGame(g);
-      });
-      box.append(cardBtn);
-    });
-    foundApps.forEach(app => {
-      const cardBtn = el('button', 'search-card-item');
-      const art = el('span', 'search-art app');
-      art.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
-      art.append(mediaImage(app, 'search-media-image'));
-      const text = el('span', 'search-text');
-      text.append(el('div', 's-title', app.name), el('div', 's-meta', 'App de media'));
-      cardBtn.append(art, text);
-      cardBtn.addEventListener('click', () => { closeOverlay(); setTab('media'); mediaIdx = MEDIA_APPS.indexOf(app); zone = 'media-row'; renderMedia(); });
-      box.append(cardBtn);
-    });
+      }));
+    foundApps.forEach(app => addCard(app.name, app.folder ? 'Media local' : 'App de media',
+      `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`, mediaImage(app, 'search-media-image'),
+      () => { closeOverlay(); setTab('media'); mediaIdx = MEDIA_APPS.indexOf(app); zone = 'media-row'; renderMedia(); }));
+    foundTv.forEach(svc => addCard(svc.name, 'Canales de TV · ' + svc.num, 'linear-gradient(145deg,#0ea5b7,#075e6b)', null,
+      async () => { closeOverlay(); const r = await window.api.openMediaApp(svc.id); if (!r.ok) toast(r.error || 'No se pudo abrir.'); }));
+    foundExplore.forEach(item => addCard(item.title, 'Novedades · ' + (STORE_NAME[item.store] || item.store),
+      item.image ? `url("${item.image}") center/cover` : '', null,
+      () => { closeOverlay(); openDetail(item, exploreItems); }));
+    foundStore.forEach(item => addCard(item.title, 'Tienda · ' + (item.label || STORE_NAME[item.store] || ''),
+      item.image ? `url("${item.image}") center/cover` : '', null,
+      () => { closeOverlay(); openDetail(item, storeDeals); }));
+    foundSettings.forEach(cat => addCard(cat.name, 'Ajustes', 'linear-gradient(145deg,#33415e,#101827)', null,
+      () => { closeOverlay(); openSettings(cat.id); }));
     overlay = 'search';
     overlayFocus = [$('#search-input'), ...box.querySelectorAll('.search-card-item'), $('#search-close')];
-    overlayIdx = 0;
+    if (!keepFocus) overlayIdx = 0;
+    overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
     paintOverlayFocus();
   }
   function openSearch() {
@@ -1831,9 +2018,16 @@
     $('#search').hidden = false;
     $('#search-input').value = '';
     renderSearchResults();
-    $('#search-input').focus();
+    if (document.body.classList.contains('controller-active'))
+      openKeyboard($('#search-input'), 'Buscar juegos, apps y más');
+    else $('#search-input').focus();
+    if (!exploreLoaded) loadExplore().then(() => { if (overlay === 'search') renderSearchResults(true); });
+    if (!storeLoaded) loadStoreDeals().then(() => { if (overlay === 'search') renderSearchResults(true); });
   }
-  $('#search-input').addEventListener('input', renderSearchResults);
+  $('#search-input').addEventListener('input', () => renderSearchResults(true));
+  $('#search-input').addEventListener('click', () => {
+    if (document.body.classList.contains('controller-active')) openKeyboard($('#search-input'), 'Buscar juegos, apps y más');
+  });
   $('#search-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
   $('#search-mic').addEventListener('click', () =>
     toast('La búsqueda por voz no está disponible en esta PC. Escribe el nombre.'));
@@ -2019,7 +2213,7 @@
   }
   function accountRows(row) {
     if (!accountsState) return [row('Cuentas', 'Cargando tus cuentas…', '…', async () => { await refreshAccounts(); await refreshUsers(); paintSettings(); })];
-    const rows = [];
+    const rows = [row('Cerrar sesión', 'Vuelve al selector de usuario. Tu perfil y cuentas se quedan guardados.', '›', () => showUserSelector(), true)];
     // Usuarios del launcher: cada quien con sus cuentas separadas.
     const deleteRows = [];
     if (usersState?.users?.length) {
@@ -2100,38 +2294,37 @@
           paintSettings();
         }),
         row('Pantalla principal', disp ? `${disp.width} × ${disp.height}${disp.refresh ? ' · ' + Math.round(disp.refresh) + ' Hz' : ''} · escala ${Math.round((disp.scale || 1) * 100)}%` : 'Sin datos de pantalla.', (info.displays || []).length + ((info.displays || []).length === 1 ? ' pantalla' : ' pantallas'), null),
-        row('Ajustes de pantalla del sistema', `Resolución, HDR y monitores en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-display-settings'))
+        row('Reducir movimiento', 'Animaciones y trailers de fondo dentro del launcher.', reduceMotion ? 'Activado' : 'Desactivado', () => { reduceMotion = !reduceMotion; localStorage.setItem('reduceMotion', reduceMotion ? 'on' : 'off'); document.body.classList.toggle('reduce-motion', reduceMotion); paintSettings(); })
       ];
       case 'sound': return [
-        row('Volumen del sistema', vol ? 'Sube o baja el volumen general de la PC.' : `En ${info.platformName || 'este sistema'} el volumen se cambia en sus ajustes de sonido.`,
-          vol ? (vol.muted ? 'Silenciado' : vol.percent + '%') : '›',
-          vol ? async () => { const r = await osAction('volume-up'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } }
-              : () => osAction('open-sound-settings')),
-        ...(vol ? [
+        row('Volumen del sistema', 'Sube o baja el volumen general de la PC sin salir del launcher.',
+          vol ? (vol.muted ? 'Silenciado' : vol.percent == null ? 'Editable' : vol.percent + '%') : '+',
+          async () => { const r = await osAction('volume-up'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } else if (!r.ok) toast(r.error); }),
+        ...([
           row('Bajar volumen', 'Reduce el volumen general 5%.', '−', async () => { const r = await osAction('volume-down'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } }),
-          row(vol.muted ? 'Quitar silencio' : 'Silenciar', 'Silencia o reactiva el sonido de la PC.', vol.muted ? 'Silenciado' : 'Activo', async () => { const r = await osAction('volume-mute'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } })
-        ] : []),
+          row(vol?.muted ? 'Quitar silencio' : 'Silenciar', 'Silencia o reactiva el sonido de la PC.', vol?.muted ? 'Silenciado' : 'Activo', async () => { const r = await osAction('volume-mute'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } })
+        ]),
         row('Sonidos del launcher', 'Sonidos al moverte, aceptar y volver.', launcherSounds ? 'Activados' : 'Desactivados', () => {
           launcherSounds = !launcherSounds;
           localStorage.setItem('launcherSounds', launcherSounds ? 'on' : 'off');
           if (launcherSounds) playSystemSound('select');
           paintSettings();
         }),
-        row('Ajustes de sonido del sistema', `Salida, entrada y dispositivos en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-sound-settings'))
+        row('Silenciar o reactivar', 'Volumen general editable desde el launcher.', vol?.muted ? 'Silenciado' : 'Activo', async () => { const r = await osAction('volume-mute'); if (r.volume) { osInfo.volume = r.volume; paintSettings(); } else if (!r.ok) toast(r.error); })
       ];
       case 'network': return [
         row('Conexión', info.online ? 'Conectado a internet.' : 'Sin conexión a internet.', info.online ? 'En línea' : 'Sin conexión', async () => { await refreshOsInfo(); paintSettings(); }),
         ...((info.networks || []).length
           ? info.networks.map(n => row(n.name, 'Dirección en tu red local.', n.address, null))
           : [row('Red local', 'No se detectó ninguna red local activa.', '—', null)]),
-        row('Ajustes de red del sistema', `Wi-Fi, Ethernet y VPN en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-network-settings'))
+        row('Actualizar conexión', 'Vuelve a comprobar internet y tu red local sin salir del launcher.', '›', async () => { await refreshOsInfo(); paintSettings(); })
       ];
       case 'controllers': return [
         ...(pads.length
           ? pads.map((g, i) => row('Mando ' + (i + 1), g.id, g.mapping === 'standard' ? 'Estándar' : 'Conectado', null))
           : [row('Sin mandos conectados', 'Conecta un mando por cable o Bluetooth y pulsa un botón.', '—', async () => { paintSettings(); })]),
         row('Actualizar mandos', 'Vuelve a buscar mandos conectados.', '›', () => paintSettings()),
-        row('Bluetooth del sistema', `Empareja mandos y audífonos en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-bluetooth-settings'))
+        row('Cursor con mando', 'Al usar el mando, el cursor del mouse se oculta automáticamente.', document.body.classList.contains('controller-active') ? 'Oculto' : 'Visible', () => paintSettings())
       ];
       case 'accessibility': return [
         row('Reducir movimiento', 'Quita animaciones y partículas del menú y del inicio.', reduceMotion ? 'Activado' : 'Desactivado', () => {
@@ -2156,7 +2349,7 @@
             bar: st ? Math.round((1 - st.free / st.total) * 100) : null,
             barLegend: st ? ['Usado ' + fmtGB(st.total - st.free), 'Libre ' + fmtGB(st.free)] : null },
           row('Juegos instalados', 'En tu biblioteca del launcher.', String(all.filter(g => !g.demo && isInstalled(g)).length), null),
-          row('Ajustes del sistema', `Almacenamiento y discos en ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-system-settings'))
+          row('Actualizar espacio', 'Vuelve a medir el espacio libre sin salir del launcher.', '›', async () => { await refreshOsInfo(); paintSettings(); })
         ];
       }
       case 'notifications': return [
@@ -2169,11 +2362,11 @@
       ];
       case 'captures': return [
         row('Capturas y fotos', (mediaCounts.pictures != null ? mediaCounts.pictures + ' elementos en tu carpeta.' : 'Tu carpeta de imágenes.'), '›',
-          async () => { const r = await window.api.openMediaFolder('pictures'); if (!r.ok) toast(r.error); }),
+          () => { closeOverlay(); openLocalMedia('pictures', 'Capturas y fotos'); }),
         row('Videos', (mediaCounts.videos != null ? mediaCounts.videos + ' elementos en tu carpeta.' : 'Tu carpeta de videos.'), '›',
-          async () => { const r = await window.api.openMediaFolder('videos'); if (!r.ok) toast(r.error); }),
+          () => { closeOverlay(); openLocalMedia('videos', 'Videos'); }),
         row('Música', (mediaCounts.music != null ? mediaCounts.music + ' elementos en tu carpeta.' : 'Tu carpeta de música.'), '›',
-          async () => { const r = await window.api.openMediaFolder('music'); if (!r.ok) toast(r.error); })
+          () => { closeOverlay(); openLocalMedia('music', 'Música'); })
       ];
       case 'power': return [
         row('Suspender', 'La PC duerme y despierta donde ibas.', '›', () => confirmSystem('¿Suspender la PC?', 'El launcher y tus juegos quedan en pausa.', 'Suspender', 'suspend')),
@@ -2186,7 +2379,7 @@
         row('Perfil y trofeos', 'Tu nombre, avatar, nivel y trofeos locales.', '›', () => { closeOverlay(); openProfile(); }),
         row('Agregar juego de PC', 'Suma un juego que no detectó ninguna tienda.', '›', () => { closeOverlay(); openGameForm(); }),
         row('Buscar juegos de nuevo', 'Vuelve a escanear Steam, Epic y GOG.', '›', () => { closeOverlay(); rescan(); }),
-        row('Ajustes del sistema', `Abre todos los ajustes de ${info.platformName || 'tu sistema'}.`, '›', () => osAction('open-system-settings')),
+        row('Cerrar sesión', 'Vuelve al selector de usuario sin cerrar el launcher.', '›', () => showUserSelector()),
         row('Equipo', info.hostname ? `${info.hostname} · ${info.platformName || ''}` : 'Sin datos del equipo.', info.release || '', null)
       ];
     }
@@ -2281,10 +2474,11 @@
         paintSettings();
       });
       box.append(b);
-      if (settingsZone === 'rows' && i === settingsRow) b.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (settingsZone === 'rows' && i === settingsRow) ensureVisible(b);
     });
   }
   function moveSettings(dx, dy) {
+    const beforeSettings = [settingsZone, settingsCat, settingsRow, settingsAction].join(':');
     if (settingsZone === 'cats') {
       if (dy) { settingsCat = clamp(settingsCat + dy, 0, SETTINGS_CATS.length - 1); settingsRow = 0; settingsAction = 0; }
       if (dx > 0) settingsZone = 'rows';
@@ -2299,7 +2493,7 @@
       }
     }
     paintSettings();
-    playScrollSound();
+    if ([settingsZone, settingsCat, settingsRow, settingsAction].join(':') !== beforeSettings) playScrollSound();
   }
   async function openSettings(catId) {
     stopMediaTrailer();
@@ -2532,10 +2726,10 @@
       const volRow = el('div', 'cc-sound-row');
       volRow.append(el('span', '', 'Volumen'));
       const minus = el('button', 'cc-step', '−');
-      const value = el('span', 'cc-vol-value', vol ? (vol.muted ? 'Silenciado' : vol.percent + '%') : 'En ajustes');
+      const value = el('span', 'cc-vol-value', vol ? (vol.muted ? 'Silenciado' : vol.percent == null ? 'Editable' : vol.percent + '%') : 'Editable');
       const plus = el('button', 'cc-step', '+');
       const change = async action => {
-        if (!vol) { osAction('open-sound-settings'); return; }
+        if (!vol) { const r = await osAction(action); if (r.volume) { osInfo.volume = r.volume; renderControlCenter(); } else if (!r.ok) toast(r.error); return; }
         const r = await osAction(action);
         if (r.volume) { osInfo.volume = r.volume; renderControlCenter(); }
       };
@@ -2545,7 +2739,7 @@
       panel.append(volRow);
       const bar = el('div', 'cc-vol-bar');
       const fill = el('div', 'cc-vol-fill');
-      fill.style.width = (vol && !vol.muted ? vol.percent : 0) + '%';
+      fill.style.width = (vol && !vol.muted && vol.percent != null ? vol.percent : vol ? 50 : 0) + '%';
       bar.append(fill);
       panel.append(bar);
       const soundsBtn = el('button', 'cc-panel-btn',
@@ -2594,8 +2788,15 @@
       : tab === 'store' ? activateStorePage()
       : tab === 'media' ? activateMedia() : activate();
   };
-  const goBack = () => {
-    if (overlay) { playSystemSound('back'); closeOverlay(); }
+  const isSectionExit = () => !overlay && (
+    tab === 'library' || tab === 'explore' || tab === 'store' ||
+    (tab === 'media' && zone === 'media-row'));
+  const goBack = (force = false) => {
+    if (overlay === 'osk') { playSystemSound('back'); closeKeyboard(false); }
+    else if (overlay) { playSystemSound('back'); closeOverlay(); }
+    else if (isSectionExit() && !force) {
+      toast('Mantén B para salir de esta sección.', 1400);
+    }
     else if (tab === 'library') closeLibrary();
     else if (tab === 'explore') closeExplore();
     else if (tab === 'store') closeStoreSection();
@@ -2618,100 +2819,180 @@
     if (!target || target.id === 'back' || target.id === 'explore-back' || target.id === 'store-back') return;
     playSystemSound('select');
   });
-  addEventListener('keydown', e => {
-    const k = e.key;
-    if (e.target instanceof HTMLInputElement) {
-      if (e.target.id === 'lib-search') {
-        if (k === 'Escape') {
-          e.preventDefault();
-          e.target.value = ''; libQuery = ''; li = 0; buildGrid();
-          e.target.blur(); lzone = 'toolbar'; renderLib();
-        } else if (k === 'Enter' || k === 'ArrowDown') {
-          e.preventDefault(); e.target.blur();
-          if (list.length) { lzone = 'grid'; li = 0; } else lzone = 'toolbar';
-          renderLib();
-        } else if (k === 'ArrowUp') { e.preventDefault(); e.target.blur(); lzone = 'tabs'; renderLib(); }
-        return;
+  function bumper(dir) {
+    if (bootActive()) return;
+    if (overlay === 'osk') {
+      // LB/RB salta de fila en el teclado.
+      const rows = [...document.querySelectorAll('#osk-keys .osk-row')];
+      const current = overlayFocus[overlayIdx];
+      const rowIdx = rows.findIndex(r => r.contains(current));
+      if (rowIdx >= 0) {
+        const col = [...rows[rowIdx].children].indexOf(current);
+        const nextRow = rows[clamp(rowIdx + dir, 0, rows.length - 1)];
+        const target = nextRow.children[clamp(col, 0, nextRow.children.length - 1)];
+        overlayIdx = overlayFocus.indexOf(target);
+        paintOverlayFocus();
       }
-      if (k === 'Escape') { e.preventDefault(); goBack(); }
-      else if (k === 'Enter') { e.preventDefault(); if (overlay === 'profile') $('#profile-save').click(); else if (overlay === 'gameform') $('#gf-save').click(); else if (overlay === 'search') document.querySelector('#search-results .search-row')?.click(); }
       return;
     }
-    if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter', ' '].includes(k)) e.preventDefault();
+    if (overlay === 'profile') {
+      const tabs = ['resumen', 'juegos', 'trofeos'];
+      profileTab = tabs[clamp(tabs.indexOf(profileTab) + dir, 0, tabs.length - 1)];
+      renderProfile(); refreshProfileFocus(); return;
+    }
+    if (overlay === 'settings') {
+      settingsCat = clamp(settingsCat + dir, 0, SETTINGS_CATS.length - 1);
+      settingsRow = 0; settingsAction = 0; paintSettings(); return;
+    }
+    if (overlay) {
+      const before = overlayIdx;
+      overlayIdx = clamp(overlayIdx + dir * 8, 0, Math.max(0, overlayFocus.length - 1));
+      paintOverlayFocus();
+      if (overlay === 'local-media' && overlayIdx < localMediaItems.length) previewLocalMedia(localMediaItems[overlayIdx]);
+      if (overlayIdx !== before) playScrollSound();
+      return;
+    }
+    if (tab === 'library' || (tab === 'games' && zone === 'library')) {
+      lzone = 'tabs';
+      setStab(STABS[clamp(STABS.indexOf(stab) + dir, 0, STABS.length - 1)]);
+      return;
+    }
+    if (tab === 'explore' || (tab === 'games' && zone === 'explore')) {
+      exploreFilterIdx = clamp(exploreFilterIdx + dir, 0, EXPLORE_FILTERS.length - 1);
+      exploreFilter = EXPLORE_FILTERS[exploreFilterIdx]; exploreIndex = 0; renderExplore(); return;
+    }
+    if (tab === 'store' || (tab === 'games' && zone === 'store')) {
+      storeFilterIdx = clamp(storeFilterIdx + dir, 0, STORE_FILTERS.length - 1);
+      storeFilter = STORE_FILTERS[storeFilterIdx]; storeIndex = 0; renderStore(); return;
+    }
+    if (tab === 'media') {
+      if (dir < 0 && mediaIdx === 0) { setTab('games'); return; }
+      mediaIdx = clamp(mediaIdx + dir * 4, 0, MEDIA_APPS.length);
+      zone = 'media-row'; renderMedia(); return;
+    }
+    if (dir > 0 && sel >= STORE) { setTab('media'); return; }
+    sel = clamp(sel + dir * 4, 0, STORE);
+    zone = 'row'; render();
+  }
+  addEventListener('keydown', e => {
+    if (bootActive()) return;
+    const k = e.key;
+    if (overlay === 'osk') {
+      e.preventDefault();
+      if (k === 'ArrowRight') nav(1, 0);
+      else if (k === 'ArrowLeft') nav(-1, 0);
+      else if (k === 'ArrowDown') nav(0, 1);
+      else if (k === 'ArrowUp') nav(0, -1);
+      else if (k === 'Enter') ok();
+      else if (k === 'Escape') closeKeyboard(false);
+      else if (k === 'Backspace') pressKeyboardKey('⌫');
+      else if (k.length === 1) pressKeyboardKey(k);
+      return;
+    }
+    if (e.target instanceof HTMLInputElement) {
+      if (k === 'Escape') { e.preventDefault(); e.target.blur(); goBack(); }
+      else if (k === 'ArrowDown' && overlay === 'search') {
+        e.preventDefault(); e.target.blur(); overlayIdx = Math.min(1, overlayFocus.length - 1); paintOverlayFocus();
+      } else if (k === 'Enter') {
+        e.preventDefault();
+        if (overlay === 'profile') $('#profile-save').click();
+        else if (overlay === 'gameform') $('#gf-save').click();
+        else if (overlay === 'search') document.querySelector('#search-results .search-card-item')?.click();
+        else if (e.target.id === 'lib-search') {
+          e.target.blur();
+          if (list.length) { lzone = 'grid'; li = 0; } else lzone = 'toolbar';
+          renderLib();
+        }
+      }
+      return;
+    }
+    if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter', ' ', 'Tab'].includes(k)) e.preventDefault();
     if (k === 'ArrowRight') nav(1, 0);
     else if (k === 'ArrowLeft') nav(-1, 0);
     else if (k === 'ArrowDown') nav(0, 1);
     else if (k === 'ArrowUp') nav(0, -1);
     else if (k === 'Enter' || k === ' ') ok();
-    else if (k === 'Escape' || k === 'Backspace') goBack();
+    else if (k === 'Escape' || k === 'Backspace') goBack(true);
     else if (k === 'Home' || k === 'F1') { e.preventDefault(); openControlCenter(); }
+    else if (k === 'y' || k === 'Y') openSearch();
+    else if (k === 'q' || k === 'Q') bumper(-1);
+    else if (k === 'e' || k === 'E') {
+      if (!overlay && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) openGameForm(list[li]);
+      else bumper(1);
+    }
     else if ((k === 's' || k === 'S') && (tab === 'library' || (tab === 'games' && zone === 'library'))) cycleSort();
     else if ((k === 'r' || k === 'R') && (tab === 'library' || (tab === 'games' && zone === 'library'))) rescan();
-    else if (!overlay && (k === 'e' || k === 'E') && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) openGameForm(list[li]);
     else if (!overlay && k === 'Delete' && (tab === 'library' || (tab === 'games' && zone === 'library')) && lzone === 'grid' && list[li]?.manual) confirmRemoveGame(list[li]);
-    else if (k === 'Tab') { e.preventDefault(); if (!overlay && tab !== 'library' && tab !== 'explore' && tab !== 'store') setTab(tab === 'games' ? 'media' : 'games'); }
+    else if (k === 'Tab') { if (!overlay && tab !== 'library' && tab !== 'explore' && tab !== 'store') setTab(tab === 'games' ? 'media' : 'games'); }
   });
 
-  // Control (Gamepad API): D-pad / stick, A = aceptar, B = volver, X = actualizar, Y = ordenar.
+  // Mando: cruceta/stick izquierdo, A aceptar, B volver, X acción,
+  // Y buscar, LB/RB secciones/páginas, guía centro de control.
   const held = {};
+  let suppressAcceptUntilRelease = bootActive();
   function pulse(key, down, fn, repeat = true) {
     if (down) {
       const n = performance.now();
-      if (!held[key] || (repeat && n - held[key] > 190)) { held[key] = n; fn(); }
-    } else held[key] = 0;
+      const h = held[key];
+      if (!h) { held[key] = { since: n, last: n }; fn(); }
+      else if (repeat && n - h.since > 420 && n - h.last > 130) { h.last = n; fn(); }
+    } else held[key] = null;
   }
   (function poll() {
     const p = [...(navigator.getGamepads() || [])].find(gamepad => gamepad && gamepad.connected);
-    if (p) {
+    if (p && !bootActive()) {
       const b = i => !!p.buttons[i]?.pressed;
       const axis = i => Number.isFinite(p.axes?.[i]) ? p.axes[i] : 0;
-      pulse('l', b(14) || axis(0) < -.6, () => nav(-1, 0));
-      pulse('r', b(15) || axis(0) > .6, () => nav(1, 0));
-      pulse('u', b(12) || axis(1) < -.6, () => nav(0, -1));
-      pulse('d', b(13) || axis(1) > .6, () => nav(0, 1));
+      const active = p.buttons.some(x => x.pressed) || Math.abs(axis(0)) > .45 || Math.abs(axis(1)) > .45;
+      if (active) setControllerMode(true);
+      if (suppressAcceptUntilRelease) {
+        if (!b(0) && !b(1)) suppressAcceptUntilRelease = false;
+        else { requestAnimationFrame(poll); return; }
+      }
+      pulse('l', b(14) || axis(0) < -.5, () => nav(-1, 0));
+      pulse('r', b(15) || axis(0) > .5, () => nav(1, 0));
+      pulse('u', b(12) || axis(1) < -.5, () => nav(0, -1));
+      pulse('d', b(13) || axis(1) > .5, () => nav(0, 1));
       pulse('guide', b(16), () => openControlCenter(), false);
       pulse('a', b(0), ok, false);
-      pulse('b', b(1), goBack, false);
+      // B: toque para volver dentro de la navegación; mantener para
+      // salir de una sección y no regresar por accidente.
+      if (b(1) && !held.b) {
+        held.b = { since: performance.now(), done: false };
+        if (!isSectionExit()) { goBack(); held.b.done = true; }
+        else toast('Mantén B para salir de esta sección.', 1400);
+      } else if (b(1) && held.b && !held.b.done && performance.now() - held.b.since > 650) {
+        held.b.done = true;
+        goBack(true);
+      } else if (!b(1)) held.b = null;
       pulse('y', b(3), () => {
-        if (overlay) return;
-        if (tab === 'library' || (tab === 'games' && zone === 'library')) cycleSort();
+        if (overlay === 'osk') pressKeyboardKey('⌫');
+        else if (overlay === 'search') openKeyboard($('#search-input'), 'Buscar juegos, apps y más');
+        else openSearch();
       }, false);
       pulse('x', b(2), () => {
+        if (overlay === 'osk') { pressKeyboardKey('Espacio'); return; }
         if (overlay) return;
-        if (tab === 'library' || (tab === 'games' && zone === 'library')) rescan();
-        else if (tab === 'explore' && !$('#explore-refresh').disabled) loadExplore();
-        else if ((tab === 'store' || (tab === 'games' && zone === 'store'))
-          && !$('#store-refresh').disabled) loadStoreDeals();
+        if (tab === 'library' || (tab === 'games' && zone === 'library')) cycleSort();
+        else if (tab === 'explore' || (tab === 'games' && zone === 'explore')) { if (!$('#explore-refresh').disabled) loadExplore(); }
+        else if ((tab === 'store' || (tab === 'games' && zone === 'store')) && !$('#store-refresh').disabled) loadStoreDeals();
       }, false);
-      pulse('l1', b(4), () => {
-        if (overlay) return;
-        if (tab === 'library' || (tab === 'games' && zone === 'library')) {
-          lzone = 'tabs';
-          setStab(STABS[clamp(STABS.indexOf(stab) - 1, 0, STABS.length - 1)]);
-        }
-        else if (tab === 'explore') closeExplore();
-        else if (tab === 'store') closeStoreSection();
-        else { setTab('games'); zone = 'row'; render(); }
-      }, false);
-      pulse('r1', b(5), () => {
-        if (overlay) return;
-        if (tab === 'library' || (tab === 'games' && zone === 'library')) {
-          lzone = 'tabs';
-          setStab(STABS[clamp(STABS.indexOf(stab) + 1, 0, STABS.length - 1)]);
-        }
-        else if (tab === 'explore') { closeExplore(); setTab('media'); }
-        else if (tab === 'store') { closeStoreSection(); setTab('media'); }
-        else setTab('media');
-      }, false);
+      pulse('l1', b(4), () => bumper(-1), false);
+      pulse('r1', b(5), () => bumper(1), false);
+      pulse('l2', b(6), () => bumper(-1), false);
+      pulse('r2', b(7), () => bumper(1), false);
+    } else {
+      Object.keys(held).forEach(key => { held[key] = null; });
+      if (bootActive()) suppressAcceptUntilRelease = true;
     }
-    else Object.keys(held).forEach(key => { held[key] = 0; });
     requestAnimationFrame(poll);
   })();
   addEventListener('gamepadconnected', event => {
+    setControllerMode(true);
     toast(`Mando conectado${event.gamepad.id ? `: ${event.gamepad.id}` : ''}`);
   });
   addEventListener('gamepaddisconnected', () => {
-    Object.keys(held).forEach(key => { held[key] = 0; });
+    Object.keys(held).forEach(key => { held[key] = null; });
   });
 
   // Reloj en formato de 12 horas.

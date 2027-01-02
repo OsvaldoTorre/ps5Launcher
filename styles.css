@@ -1002,3 +1002,260 @@ body.reduce-motion #ambient-particles{display:none}
   font:300 16px Inter,sans-serif}
 #lib-search::placeholder{color:rgba(255,255,255,.55)}
 #lib-search::-webkit-search-cancel-button{filter:invert(1);opacity:.7;cursor:pointer}
+
+/* ===== Unificación UI: variables, safe area, foco, scroll, OSK, media local =====
+   Bloque final a propósito: gana por cascada sin reescribir las reglas de cada
+   sección ni mover su geometría de referencia (1326×764). */
+:root{
+  --safe-x:52px;              /* margen lateral de consola en todas las secciones */
+  --safe-y:34px;              /* margen superior/inferior de pantallas completas */
+  --safe-x-wide:72px;         /* perfil: respiro extra ya existente */
+  --hero-x:112px;             /* héroe alineado con la fila de juegos */
+  --top-x:24px;               /* barra superior según referencia */
+  --viewport-x:calc(var(--safe-x) - 10px); /* 42px: deja sitio al foco de tarjetas */
+  --focus-outline:2px solid rgba(255,255,255,.95);
+  --focus-offset:3px;
+  --focus-ring:0 0 0 2px rgba(255,255,255,.95);
+  --focus-glow:0 0 24px rgba(255,255,255,.3);
+  --focus-shadow:var(--focus-ring),0 10px 28px rgba(0,0,0,.45);
+  --surface:rgba(255,255,255,.07);
+  --surface-hover:rgba(255,255,255,.13);
+  --surface-focus:rgba(255,255,255,.2);
+  --text-dim:#9a9da3;
+  --text-soft:rgba(255,255,255,.78);
+  --accent:#9dcaff;
+  --danger:#c62f3b;
+  --danger-soft:#ff9aa4;
+  --radius-card:12px;
+  --radius-panel:16px;
+  --ico-size:44px;
+  --scroll-size:6px;
+  --scroll-thumb:rgba(255,255,255,.26);
+  --scroll-thumb-hover:rgba(255,255,255,.5);
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --focus-lift:translateY(-2px); /* foco sin scale: no empuja scroll ni recorta */
+}
+
+/* Sin barra horizontal global: el lienzo es fijo y cada sección recorta en X;
+   el scroll horizontal solo existe en raíles pensados para ello. */
+html,body{overflow:hidden}
+#explore,#store,#library,#media,#search,#all-apps,#tv-guide,
+#local-media,.local-media,#profile,#settings,#detail{overflow-x:hidden}
+
+/* Safe area común (mismos valores que ya usaba cada sección, ahora por variable) */
+#top{padding:0 18px 0 var(--top-x)}
+#hero,#media-hero{left:var(--hero-x)}
+#welcome{left:var(--hero-x);right:calc(var(--safe-x) + 8px)}
+#search,#all-apps,#tv-guide,#local-media,.local-media{padding:var(--safe-y) var(--safe-x)}
+.settings-head{padding:26px var(--safe-x) 10px}
+.settings-body{padding:26px var(--safe-x) 40px}
+.profile-scroll{padding:52px var(--safe-x-wide) 56px}
+.explore-intro,.store-intro{margin:20px var(--safe-x) 14px}
+#explore-filters,#store-filters{margin:0 var(--safe-x) 12px}
+#explore-status,#store-status{margin:0 calc(var(--safe-x) + 2px) 5px}
+#explore-errors,#store-errors{left:calc(var(--safe-x) + 2px)}
+#explore-viewport,#store-viewport{left:var(--viewport-x);right:var(--viewport-x)}
+.subtabs,.lib-title,#lib-section,#stores{left:var(--safe-x)}
+.infobar{right:var(--safe-x)}
+#detail-back{left:calc(var(--safe-x) - 12px)}
+.detail-main{left:var(--safe-x)}
+#detail-strip{left:var(--safe-x);right:var(--safe-x)}
+#control-center{padding:22px var(--safe-x) 18px}
+.cc-panel.side-left{left:var(--safe-x)}
+.cc-panel.side-right{right:var(--safe-x)}
+#progress-card,#media-progress{right:calc(var(--safe-x) + 8px)}
+
+/* Botones de icono: círculos perfectos, nunca se deforman en flex */
+.ico{width:var(--ico-size);height:var(--ico-size);flex:0 0 auto;flex-shrink:0;
+  aspect-ratio:1/1;border-radius:50%;display:grid;place-items:center;padding:0}
+#top .right > .ico{width:var(--ico-size);height:var(--ico-size);margin:0 2px}
+.ico img,.ico svg{flex:none}
+.icon-btn,.cc-step,#search-mic,.gtile-actions button,.gdl,.btn.more,
+.avatar-choice,.welcome-avatar,.profile-avatar,.trophy-icon,.w-ring,.avatar{
+  aspect-ratio:1/1;flex:none;flex-shrink:0;border-radius:50%}
+
+/* Foco visible consistente: mando (.controller-focus/.focused/.media-focus)
+   y teclado (:focus-visible) comparten anillo; sin anillo doble en tarjetas. */
+.controller-focus{outline:var(--focus-outline);outline-offset:var(--focus-offset);
+  box-shadow:0 0 0 1px rgba(0,0,0,.35),var(--focus-glow)}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible,
+input[type="checkbox"]:focus-visible,input[type="radio"]:focus-visible,
+input[type="range"]:focus-visible{
+  outline:var(--focus-outline);outline-offset:var(--focus-offset)}
+/* .focused ya trae su anillo por box-shadow: sin outline duplicado al tabular */
+.focused:focus-visible{outline:none}
+#top button:focus-visible:not(.controller-focus),
+.refresh-btn:focus-visible,.explore-filter:focus-visible,.store-filter:focus-visible,
+.stab:focus-visible,.tab:focus-visible{outline:var(--focus-outline);
+  outline-offset:var(--focus-offset);background-color:var(--surface-focus)}
+.search-card-item.focused,.explore-card.focused,.store-deal-card.focused,
+.media-card.focused,.widget.focused,.activity.focused,.cc-card.focused,
+.local-media-item.focused,.local-media-card.focused,.osk-key.focused{
+  outline:none;box-shadow:var(--focus-shadow)}
+
+/* Con mando activo el cursor desaparece en toda la interfaz */
+body.controller-active,body.controller-active *{cursor:none!important}
+
+/* Scrollbars unificadas en todo contenedor con scroll */
+*{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+*::-webkit-scrollbar{width:var(--scroll-size);height:var(--scroll-size)}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{border-radius:calc(var(--scroll-size) / 2);
+  background:var(--scroll-thumb)}
+*::-webkit-scrollbar-thumb:hover{background:var(--scroll-thumb-hover)}
+*::-webkit-scrollbar-corner{background:transparent}
+*::-webkit-scrollbar-button{display:none;width:0;height:0}
+#settings-rows,#settings-cats,.profile-scroll,.modal-card,#search-results,
+#explore-viewport,#store-viewport,#local-media-grid,.local-media-grid,
+#local-media-preview{overflow-x:hidden;scrollbar-gutter:stable;
+  overscroll-behavior:contain}
+#explore-preview-rail,#trophy-cards{overflow-y:hidden;overscroll-behavior:contain}
+
+/* Buscar: el foco lateral no se corta. El padding da sitio al anillo/sombra y
+   el margen negativo lo compensa para que las tarjetas no cambien de ancho. */
+#search-results{padding:12px 14px 16px;margin:-6px -12px 0;scroll-padding-block:14px}
+.search-card-item{transform:translateZ(0);backface-visibility:hidden;
+  transition:transform .2s var(--ease),box-shadow .2s,background .2s}
+.search-card-item:hover,.search-card-item.focused{transform:var(--focus-lift)}
+.search-row.focused{transform:var(--focus-lift);box-shadow:var(--focus-shadow)}
+
+/* Explorar/Tienda sin temblor: nada de scale al navegar (creaba overflow,
+   hacía aparecer/desaparecer la barra y repintaba la cuadrícula entera).
+   Solo un lift estable, gutter reservado y scroll-padding para el foco. */
+#explore-viewport,#store-viewport{padding:20px 22px 38px;scroll-padding-block:20px;
+  scroll-behavior:auto}
+.explore-card,.store-deal-card{transform:translateZ(0);backface-visibility:hidden;
+  transition:transform .2s var(--ease),background .2s,box-shadow .2s}
+.explore-card:hover,.store-deal-card:hover,
+.explore-card.focused,.store-deal-card.focused{transform:var(--focus-lift)}
+.explore-card.featured:hover,.store-deal-card.featured:hover,
+.explore-card.featured.focused,.store-deal-card.featured.focused{
+  transform:translateY(-1px)}
+.preview-card:hover,.preview-card.focused{transform:var(--focus-lift)}
+#explore-preview-rail{padding:10px 12px 14px;scroll-padding-inline:12px}
+
+/* Hints de mando genéricos (LB/RB y demás botones) */
+.hints,.pad-hints{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hints-bar{position:absolute;left:var(--safe-x);right:var(--safe-x);
+  bottom:calc(var(--safe-y) - 10px);display:flex;align-items:center;
+  justify-content:space-between;gap:16px;pointer-events:none;z-index:5}
+.hint-chip,.pad-hint,.lb-hint,.rb-hint,.bumper-hint,.osk-hint,
+.hints kbd,.pad-hints kbd{display:inline-flex;align-items:center;gap:7px;
+  padding:5px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.22);
+  background:rgba(10,14,24,.72);backdrop-filter:blur(10px);
+  font:400 12px/1.2 Inter,"Segoe UI",sans-serif;letter-spacing:.6px;
+  color:var(--text-soft);white-space:nowrap}
+.lb-hint::before{content:"LB";font-weight:600;color:#fff}
+.rb-hint::before{content:"RB";font-weight:600;color:#fff}
+
+/* Cerrar sesión (perfil): peligro reconocible sin gritar hasta el foco */
+#profile-logout,.logout-btn,.sign-out-btn,.btn-logout{
+  background:rgba(198,47,59,.16);color:var(--danger-soft);
+  box-shadow:inset 0 0 0 1px rgba(255,154,164,.4);
+  transition:background .2s,color .2s,box-shadow .2s,transform .2s var(--ease)}
+#profile-logout:hover,.logout-btn:hover,.sign-out-btn:hover,.btn-logout:hover{
+  background:rgba(198,47,59,.34);color:#fff}
+#profile-logout.focused,#profile-logout.controller-focus,
+.logout-btn.focused,.sign-out-btn.focused,.btn-logout.focused{
+  background:var(--danger);color:#fff;transform:var(--focus-lift);
+  box-shadow:var(--focus-ring),0 8px 24px rgba(198,47,59,.45)}
+
+/* Galería de media local (#local-media en HTML; .local-media por si se usa clase) */
+#local-media,.local-media{position:absolute;inset:0;z-index:25;
+  background:radial-gradient(ellipse 60% 46% at 50% -6%,rgba(150,180,230,.24),transparent 70%),
+    linear-gradient(165deg,#101626,#05070b 62%)}
+#local-media[hidden],.local-media[hidden]{display:none!important}
+#local-media-count,.local-media-count{margin-left:auto;font-size:15px;
+  font-weight:300;color:var(--text-dim);white-space:nowrap}
+.local-media-body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;
+  margin-top:26px;height:calc(100% - 104px);min-height:0}
+#local-media-grid,.local-media-grid{display:grid;min-height:0;
+  grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-content:start;
+  overflow-y:auto;padding:10px 12px 16px;margin:-10px -12px 0;scroll-padding-block:12px}
+.local-media-item,.local-media-card,#local-media-grid > *{position:relative;
+  min-width:0;aspect-ratio:16/10;border-radius:var(--radius-card);overflow:hidden;
+  background:var(--surface);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09);
+  text-align:left;transform:translateZ(0);backface-visibility:hidden;
+  transition:transform .2s var(--ease),background .2s,box-shadow .2s}
+.local-media-item:hover,.local-media-card:hover{background:var(--surface-hover);
+  transform:var(--focus-lift)}
+.local-media-item.focused,.local-media-card.focused,
+.local-media-item.controller-focus,.local-media-card.controller-focus{
+  transform:var(--focus-lift);background:var(--surface-focus)}
+.local-media-item img,.local-media-item video,.local-media-card img,
+.local-media-card video,.local-media-thumb{position:absolute;inset:0;width:100%;
+  height:100%;object-fit:cover;display:block;pointer-events:none}
+.local-media-name,.local-media-title{position:absolute;left:0;right:0;bottom:0;
+  padding:26px 12px 9px;font-size:14px;line-height:1.25;color:#fff;
+  background:linear-gradient(transparent,rgba(0,0,0,.88));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.local-media-meta{position:absolute;top:9px;left:9px;padding:4px 8px;border-radius:6px;
+  background:rgba(0,0,0,.62);font-size:11px;color:var(--text-soft);pointer-events:none}
+.local-media-empty,#local-media-grid > .local-media-empty{grid-column:1/-1;
+  aspect-ratio:auto;padding:48px 20px;text-align:center;background:none;
+  box-shadow:none;color:var(--text-dim);font-size:16px;line-height:1.5}
+#local-media-preview,.local-media-preview{min-height:0;overflow-y:auto;
+  padding:22px;border-radius:var(--radius-panel);background:rgba(8,12,20,.72);
+  backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);
+  color:var(--text-soft);font-size:15px;line-height:1.5}
+#local-media-preview img,#local-media-preview video,.local-media-preview img,
+.local-media-preview video{width:100%;max-height:420px;object-fit:contain;
+  display:block;border-radius:var(--radius-card);background:#000}
+#local-media-preview h3,.local-media-preview h3{margin-top:16px;font-size:20px;
+  font-weight:400;color:#fff;line-height:1.25;overflow-wrap:anywhere}
+
+/* Teclado en pantalla (#osk en HTML; .osk por si se usa clase).
+   Acepta teclas planas en #osk-keys o filas .osk-row, con .osk-key por tecla. */
+#osk,.osk{position:absolute;inset:0;z-index:70;display:grid;place-items:end center;
+  padding:var(--safe-y) var(--safe-x);
+  background:rgba(3,5,9,.66);backdrop-filter:blur(10px)}
+#osk[hidden],.osk[hidden]{display:none!important}
+.osk-card{width:min(980px,100%);padding:26px 30px 24px;border-radius:20px;
+  background:rgba(18,21,30,.96);box-shadow:0 24px 70px rgba(0,0,0,.65),
+    inset 0 0 0 1px rgba(255,255,255,.1);animation:rise .35s both var(--ease)}
+.osk-head{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.osk-head h2{font-size:24px;font-weight:300}
+.osk-head span{padding:5px 11px;border-radius:999px;white-space:nowrap;
+  border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);
+  font-size:12px;letter-spacing:.6px;color:var(--text-soft)}
+#osk-value,.osk-value{min-height:58px;margin-top:18px;padding:13px 20px;
+  border-radius:14px;background:rgba(255,255,255,.08);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);
+  font-size:22px;font-weight:300;line-height:1.35;color:#fff;
+  white-space:pre-wrap;overflow-wrap:anywhere}
+#osk-keys,.osk-keys{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));
+  gap:10px;margin-top:18px}
+.osk-row{grid-column:1/-1;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));
+  gap:10px}
+.osk-key,#osk-keys > button,.osk-keys > button{min-width:0;height:56px;
+  border-radius:var(--radius-card);background:var(--surface);color:#fff;
+  font-size:20px;font-weight:300;display:grid;place-items:center;
+  transform:translateZ(0);backface-visibility:hidden;
+  transition:transform .16s var(--ease),background .16s,color .16s,box-shadow .16s}
+.osk-key:hover,#osk-keys > button:hover{background:var(--surface-hover)}
+.osk-key.focused,.osk-key.controller-focus,#osk-keys > button.focused,
+#osk-keys > button.controller-focus{background:#f4f4f6;color:#111;font-weight:400;
+  transform:var(--focus-lift)}
+.osk-key.wide{grid-column:span 3}
+.osk-key.xwide,.osk-key.space{grid-column:span 5}
+.osk-key.special,.osk-key.action{font-size:14px;letter-spacing:.4px;
+  color:var(--text-soft);background:rgba(255,255,255,.12)}
+.osk-key.special.focused,.osk-key.action.focused{color:#111}
+.osk-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}
+.osk-actions .pillbtn.focused,.osk-actions .pillbtn.controller-focus{
+  transform:var(--focus-lift);box-shadow:var(--focus-shadow)}
+
+/* Ajustes finales de la auditoría de foco */
+.search-pill{padding-left:22px;padding-right:18px}
+#search-input{padding-left:2px;text-overflow:ellipsis}
+.welcome-user.focused,.avatar-choice.focused,#welcome-new-name.focused,
+.welcome-create-actions .pillbtn.focused{outline:var(--focus-outline);outline-offset:var(--focus-offset);box-shadow:var(--focus-shadow)}
+.boot-osk{position:relative;inset:auto;z-index:2;margin-top:18px;padding:0;background:none;backdrop-filter:none}
+.boot-osk[hidden]{display:none!important}
+#welcome-osk-value{min-height:42px;padding:9px 16px;border-radius:12px;background:rgba(255,255,255,.1);font-size:20px;text-align:left}
+#welcome-osk-keys{display:grid;gap:8px;margin-top:10px}
+.local-media-glyph{position:absolute;inset:0;display:grid;place-items:center;font-size:54px;color:rgba(255,255,255,.82)}
+.local-media-audio{width:100%;margin:54px 0}
+#local-media-preview p{margin-top:8px}
+.osk-actions .pillbtn.primary{background:rgba(255,255,255,.16);color:#fff}
+.osk-actions .pillbtn.primary.focused{background:#f4f4f6;color:#111}

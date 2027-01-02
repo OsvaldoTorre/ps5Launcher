@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('api', {
   openMediaApp: id => ipcRenderer.invoke('media:open-app', id),
   openMediaFolder: id => ipcRenderer.invoke('media:open-folder', id),
   mediaFolderCounts: () => ipcRenderer.invoke('media:folder-counts'),
+  listMediaFolder: id => ipcRenderer.invoke('media:list-folder', id),
+  openLocalFile: path => ipcRenderer.invoke('media:open-file', path),
   osInfo: () => ipcRenderer.invoke('os:info'),
   osAction: action => ipcRenderer.invoke('os:action', action)
 });

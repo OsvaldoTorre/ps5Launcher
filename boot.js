@@ -114,6 +114,7 @@
             <button class="pillbtn primary" id="welcome-create-ok">Crear y entrar</button>
           </div>
           <p class="welcome-create-error" id="welcome-create-error" role="alert"></p>
+          <div class="osk boot-osk" id="welcome-osk" hidden><div id="welcome-osk-value"></div><div id="welcome-osk-keys"></div></div>
         </div>
         <div class="boot-hint" id="welcome-hint">Elige tu usuario con ← → y pulsa Enter o el botón del mando</div>
       </div>`;
@@ -125,7 +126,7 @@
       phase: Math.random() * Math.PI * 2
     }));
     let entered = false, wraf = 0, users = [], activeId = '', selIdx = 0, creating = false;
-    let chosenPreset = 'azul', padCooldown = 0;
+    let chosenPreset = 'azul', padCooldown = 0, createIdx = 0, bootKeyboard = false, bootKeyIdx = 11;
     const usersBox = boot.querySelector('#welcome-users');
 
     function paintUsers() {
@@ -155,9 +156,9 @@
     function paintPresets() {
       const box = boot.querySelector('#welcome-avatar-choices');
       box.replaceChildren();
-      AVATAR_CHOICES.forEach(([id, a, b, shape]) => {
+      AVATAR_CHOICES.forEach(([id, a, b, shape], i) => {
         const btn = document.createElement('button');
-        btn.className = 'avatar-choice' + (chosenPreset === id ? ' sel' : '');
+        btn.className = 'avatar-choice' + (chosenPreset === id ? ' sel' : '') + (creating && createIdx === i + 1 ? ' focused' : '');
         btn.style.background = `linear-gradient(145deg, ${a}, ${b})`;
         btn.textContent = shape;
         btn.setAttribute('aria-label', 'Avatar ' + id);
@@ -165,16 +166,95 @@
         box.append(btn);
       });
     }
+    function createFocusables() {
+      return [boot.querySelector('#welcome-new-name'),
+        ...boot.querySelectorAll('#welcome-avatar-choices .avatar-choice'),
+        boot.querySelector('#welcome-create-cancel'),
+        boot.querySelector('#welcome-create-photo'),
+        boot.querySelector('#welcome-create-ok')].filter(Boolean);
+    }
+    function paintCreateFocus() {
+      createFocusables().forEach((node, i) => node.classList.toggle('focused', i === createIdx));
+      paintPresets();
+    }
+    function moveCreate(dx, dy) {
+      const nodes = createFocusables();
+      const cur = nodes[createIdx]; if (!cur) return;
+      const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+      let best = createIdx, score = Infinity;
+      nodes.forEach((node, i) => {
+        if (i === createIdx) return;
+        const r = node.getBoundingClientRect();
+        const vx = r.left + r.width / 2 - cx, vy = r.top + r.height / 2 - cy;
+        const primary = dx ? vx * dx : vy * dy;
+        if (primary <= 2) return;
+        const value = primary + (dx ? Math.abs(vy) : Math.abs(vx)) * 2.4;
+        if (value < score) { score = value; best = i; }
+      });
+      if (best !== createIdx) { createIdx = best; paintCreateFocus(); }
+    }
+    const BOOT_KEYS = ['1234567890','qwertyuiop','asdfghjklñ','zxcvbnm⌫','Espacio','Listo'];
+    function paintBootKeyboard() {
+      const box = boot.querySelector('#welcome-osk-keys'); box.replaceChildren();
+      boot.querySelector('#welcome-osk-value').textContent = boot.querySelector('#welcome-new-name').value || ' ';
+      const keys = [];
+      BOOT_KEYS.forEach(row => {
+        const rowEl = document.createElement('div'); rowEl.className = 'osk-row';
+        (row === 'Espacio' || row === 'Listo' ? [row] : row.split('')).forEach(key => {
+          const b = document.createElement('button');
+          b.className = 'osk-key' + (key === 'Espacio' ? ' wide' : '');
+          b.textContent = key; b.dataset.key = key;
+          b.addEventListener('click', () => pressBootKey(key));
+          rowEl.append(b); keys.push(b);
+        });
+        box.append(rowEl);
+      });
+      keys.forEach((b, i) => b.classList.toggle('focused', i === bootKeyIdx));
+    }
+    function pressBootKey(key) {
+      const input = boot.querySelector('#welcome-new-name');
+      if (key === 'Listo') { bootKeyboard = false; boot.querySelector('#welcome-osk').hidden = true; createIdx = 0; paintCreateFocus(); return; }
+      if (key === '⌫') input.value = input.value.slice(0, -1);
+      else if (key === 'Espacio') input.value += ' ';
+      else input.value += key;
+      paintBootKeyboard();
+    }
+    function moveBootKeyboard(dx, dy) {
+      const keys = [...boot.querySelectorAll('#welcome-osk-keys .osk-key')];
+      const cur = keys[bootKeyIdx]; if (!cur) return;
+      const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+      let best = bootKeyIdx, score = Infinity;
+      keys.forEach((node, i) => {
+        if (i === bootKeyIdx) return;
+        const r = node.getBoundingClientRect();
+        const vx = r.left + r.width / 2 - cx, vy = r.top + r.height / 2 - cy;
+        const primary = dx ? vx * dx : vy * dy;
+        if (primary <= 2) return;
+        const value = primary + (dx ? Math.abs(vy) : Math.abs(vx)) * 2.4;
+        if (value < score) { score = value; best = i; }
+      });
+      if (best !== bootKeyIdx) { bootKeyIdx = best; paintBootKeyboard(); }
+    }
+    function activateCreate() {
+      const node = createFocusables()[createIdx];
+      if (!node) return;
+      if (node.id === 'welcome-new-name') {
+        bootKeyboard = true; bootKeyIdx = 11;
+        boot.querySelector('#welcome-osk').hidden = false;
+        paintBootKeyboard();
+      } else node.click();
+    }
     function openCreate() {
       creating = true;
       usersBox.hidden = true;
       boot.querySelector('#welcome-create').hidden = false;
       boot.querySelector('#welcome-hint').textContent = 'Nombre y avatar de tu usuario; la foto propia se elige de tu PC';
-      paintPresets();
-      boot.querySelector('#welcome-new-name').focus();
+      createIdx = 0;
+      paintPresets(); paintCreateFocus();
+      if (!document.body.classList.contains('controller-active')) boot.querySelector('#welcome-new-name').focus();
     }
     function closeCreate() {
-      creating = false;
+      creating = false; bootKeyboard = false;
       usersBox.hidden = false;
       boot.querySelector('#welcome-create').hidden = true;
       boot.querySelector('#welcome-hint').textContent = 'Elige tu usuario con ← → y pulsa Enter o el botón del mando';
@@ -223,8 +303,25 @@
       setTimeout(() => boot.remove(), 750);
     }
     function onKey(event) {
-      if (creating) return;
       event.preventDefault(); event.stopPropagation();
+      if (creating) {
+        if (bootKeyboard) {
+          if (event.key === 'ArrowRight') moveBootKeyboard(1, 0);
+          else if (event.key === 'ArrowLeft') moveBootKeyboard(-1, 0);
+          else if (event.key === 'ArrowDown') moveBootKeyboard(0, 1);
+          else if (event.key === 'ArrowUp') moveBootKeyboard(0, -1);
+          else if (event.key === 'Enter') pressBootKey(boot.querySelectorAll('#welcome-osk-keys .osk-key')[bootKeyIdx]?.dataset.key);
+          else if (event.key === 'Escape') pressBootKey('Listo');
+          else if (event.key === 'Backspace') pressBootKey('⌫');
+          else if (event.key.length === 1) pressBootKey(event.key);
+        } else if (event.key === 'ArrowRight') moveCreate(1, 0);
+        else if (event.key === 'ArrowLeft') moveCreate(-1, 0);
+        else if (event.key === 'ArrowDown') moveCreate(0, 1);
+        else if (event.key === 'ArrowUp') moveCreate(0, -1);
+        else if (event.key === 'Enter') activateCreate();
+        else if (event.key === 'Escape') closeCreate();
+        return;
+      }
       const total = users.length + 1;
       if (event.key === 'ArrowRight') { selIdx = Math.min(total - 1, selIdx + 1); paintUsers(); }
       else if (event.key === 'ArrowLeft') { selIdx = Math.max(0, selIdx - 1); paintUsers(); }
@@ -234,6 +331,8 @@
       }
     }
     addEventListener('keydown', onKey, true);
+    addEventListener('mousemove', () => document.body.classList.remove('controller-active'), { passive: true });
+    addEventListener('gamepadconnected', () => document.body.classList.add('controller-active'));
     window.api?.getUsers?.().then(data => {
       users = data?.users || [];
       activeId = data?.activeUserId || users[0]?.id || '';
@@ -260,16 +359,46 @@
         wctx.fillStyle = `rgba(205,225,255,${alpha.toFixed(3)})`;
         wctx.fill();
       }
-      // Mando: ← → elige usuario, botón principal entra.
-      const pad = navigator.getGamepads?.().find(Boolean);
-      if (pad && !creating && now > padCooldown) {
-        const total = users.length + 1;
-        if (pad.buttons[15]?.pressed) { selIdx = Math.min(total - 1, selIdx + 1); paintUsers(); padCooldown = now + 220; }
-        else if (pad.buttons[14]?.pressed) { selIdx = Math.max(0, selIdx - 1); paintUsers(); padCooldown = now + 220; }
-        else if (pad.buttons[0]?.pressed) {
-          padCooldown = now + 400;
-          if (selIdx >= users.length) openCreate();
-          else enterUser(users[selIdx]);
+      // Mando: cruceta, stick izquierdo y LB/RB; A entra, B vuelve.
+      const pad = [...(navigator.getGamepads?.() || [])].find(p => p && p.connected);
+      if (pad) {
+        const axisX = pad.axes?.[0] || 0, axisY = pad.axes?.[1] || 0;
+        if (pad.buttons.some(b => b.pressed) || Math.abs(axisX) > .45 || Math.abs(axisY) > .45)
+          document.body.classList.add('controller-active');
+        if (now > padCooldown) {
+          const left = pad.buttons[14]?.pressed || axisX < -.5 || pad.buttons[4]?.pressed;
+          const right = pad.buttons[15]?.pressed || axisX > .5 || pad.buttons[5]?.pressed;
+          const up = pad.buttons[12]?.pressed || axisY < -.5;
+          const down = pad.buttons[13]?.pressed || axisY > .5;
+          const accept = pad.buttons[0]?.pressed;
+          const back = pad.buttons[1]?.pressed;
+          if (creating && bootKeyboard) {
+            if (left) { moveBootKeyboard(-1, 0); padCooldown = now + 190; }
+            else if (right) { moveBootKeyboard(1, 0); padCooldown = now + 190; }
+            else if (up) { moveBootKeyboard(0, -1); padCooldown = now + 190; }
+            else if (down) { moveBootKeyboard(0, 1); padCooldown = now + 190; }
+            else if (pad.buttons[3]?.pressed) { pressBootKey('⌫'); padCooldown = now + 220; }
+            else if (accept) { pressBootKey(boot.querySelectorAll('#welcome-osk-keys .osk-key')[bootKeyIdx]?.dataset.key); padCooldown = now + 260; }
+            else if (back) { pressBootKey('Listo'); padCooldown = now + 300; }
+          } else if (creating) {
+            if (left) { moveCreate(-1, 0); padCooldown = now + 190; }
+            else if (right) { moveCreate(1, 0); padCooldown = now + 190; }
+            else if (up) { moveCreate(0, -1); padCooldown = now + 190; }
+            else if (down) { moveCreate(0, 1); padCooldown = now + 190; }
+            else if (accept) { activateCreate(); padCooldown = now + 320; }
+            else if (back) { closeCreate(); padCooldown = now + 320; }
+          } else {
+            const total = users.length + 1;
+            const before = selIdx;
+            if (right) selIdx = Math.min(total - 1, selIdx + 1);
+            else if (left) selIdx = Math.max(0, selIdx - 1);
+            if (selIdx !== before) { paintUsers(); padCooldown = now + 220; }
+            else if (accept) {
+              padCooldown = now + 420;
+              if (selIdx >= users.length) openCreate();
+              else enterUser(users[selIdx]);
+            }
+          }
         }
       }
     }

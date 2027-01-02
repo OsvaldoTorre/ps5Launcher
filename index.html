@@ -190,6 +190,7 @@
         <div class="profile-user-actions">
           <button id="profile-switch-user" class="pillbtn">Cambiar usuario</button>
           <button id="profile-create-user" class="pillbtn">Crear usuario</button>
+          <button id="profile-logout" class="pillbtn danger">Cerrar sesión</button>
         </div>
       </div>
       <div class="profile-pane" data-ppane="juegos" hidden>
@@ -353,6 +354,30 @@
         <h3 id="settings-pane-title"></h3>
         <p id="settings-pane-note"></p>
         <div id="settings-rows"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="local-media" aria-label="Media local" hidden>
+    <div class="all-apps-head">
+      <button class="ico back" id="local-media-back" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+      <h2 id="local-media-title">Media</h2>
+      <span id="local-media-count"></span>
+    </div>
+    <div class="local-media-body">
+      <div id="local-media-grid" aria-label="Archivos"></div>
+      <aside id="local-media-preview" aria-live="polite"><p>Elige un archivo para verlo aquí.</p></aside>
+    </div>
+  </section>
+
+  <section id="osk" aria-label="Teclado en pantalla" hidden>
+    <div class="osk-card">
+      <div class="osk-head"><h2 id="osk-title">Escribir</h2><span>LB/RB cambia de fila · Y borra · X espacio</span></div>
+      <div id="osk-value" aria-live="polite"></div>
+      <div id="osk-keys"></div>
+      <div class="osk-actions">
+        <button class="pillbtn" id="osk-cancel">Cancelar</button>
+        <button class="pillbtn primary" id="osk-done">Listo</button>
       </div>
     </div>
   </section>

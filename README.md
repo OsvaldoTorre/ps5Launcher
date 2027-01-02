@@ -69,9 +69,9 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 | Mover el foco | Cruceta o stick izquierdo |
 | Aceptar | A |
 | Volver | B |
-| Actualizar / buscar de nuevo | X |
-| Cambiar el orden de la biblioteca | Y |
-| Cambiar pestaña de la biblioteca o salir de la sección | LB / RB |
+| Ordenar / actualizar según la sección | X |
+| Buscar en juegos, Media, canales, tiendas y ajustes | Y |
+| Cambiar sección, pestaña, filtro o página | LB / RB |
 | Centro de control | Botón guía |
 
 ### Secciones principales
@@ -82,11 +82,11 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 - **Biblioteca** estilo Game Library de PS5: pestañas Tu colección, Instalado, Steam, Epic Games, GOG y Xbox, tarjeta destacada y cuadrícula de portadas cuadradas en todas las pestañas; buscador en la barra y orden por nombre, más jugados, instalados primero o tienda. En la pestaña de una plataforma, tocar un juego lo abre con la cuenta dueña de esa plataforma.
 - **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG, con la primera tarjeta destacada ancha; al abrir una se ve su ficha con fondo, datos y lista de deseos local.
 - **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games, con oferta destacada ancha y ficha al abrir cada juego (precio, fecha y lista de deseos local guardada en esta PC). Los precios pueden mostrarse en USD según los datos de las tiendas.
-- **Media** estilo PS5: fila de apps de TV/consola (YouTube en su versión de TV, Netflix, Disney+, Prime Video, Max, Spotify, Twitch, Crunchyroll y Canales de TV —guía tipo LG Channels con Pluto TV, ViX, Tubi, Plex y Canela.TV, servicios oficiales gratuitos y legales que abren su web en vivo—) que se abren dentro del launcher a pantalla completa, con sesión separada por usuario del launcher, mando adaptado (cruceta/stick, A/× aceptar, B/○ atrás y mantener ○ para volver; en las apps web de PC el foco se mueve entre elementos) y vuelta al launcher con Esc, iconos oficiales de cada app y, al seleccionar una, su trailer/promocional oficial de fondo en bucle y silenciado (el logo queda solo en el icono; sin trailer usable, imagen promocional oficial; respeta «reducir movimiento» y necesita internet, si no se ve la imagen promocional), mosaico «Todas las apps» con la cuadrícula completa e imágenes reales, carpetas locales de Videos/Música/Capturas/Descargas con conteo real y tarjeta de tu media abajo a la derecha.
+- **Media** estilo PS5: fila de apps de TV/consola (YouTube en su versión de TV, Netflix, Disney+, Prime Video, Max, Spotify, Twitch, Crunchyroll y Canales de TV —guía tipo LG Channels con Pluto TV, ViX, Tubi, Plex y Canela.TV, servicios oficiales gratuitos y legales que abren su web en vivo—) que se abren dentro del launcher a pantalla completa, con sesión separada por usuario del launcher, mando adaptado (cruceta/stick, A/× aceptar, B/○ atrás y mantener ○ para volver; en las apps web de PC el foco se mueve entre elementos) y vuelta al launcher con Esc, iconos oficiales de cada app y, al seleccionar una, su trailer/promocional oficial de fondo en bucle y silenciado (el logo queda solo en el icono; sin trailer usable, imagen promocional oficial; respeta «reducir movimiento» y necesita internet, si no se ve la imagen promocional), mosaico «Todas las apps» con la cuadrícula completa e imágenes reales, Videos/Música/Capturas/Descargas se exploran y reproducen dentro del launcher con conteo real y tarjeta de tu media abajo a la derecha.
 - **Perfil** con pestañas Resumen, Juegos y Trofeos como en consola: tarjetas de trofeos/nivel/juegos/colección, selector de avatar en círculos (o tu foto), jugados recientemente en filas, y trofeos con resumen, tarjetas en fila y lista con progreso.
-- **Buscar** a pantalla completa: píldora de búsqueda arriba y cuadrícula de tendencias con juegos y apps; al escribir filtra en vivo.
+- **Buscar** a pantalla completa con Y o la lupa: juegos de todas las plataformas, apps de Media, canales de TV, novedades, ofertas y ajustes; con mando se escribe en el teclado en pantalla.
 - **Centro de control** inferior como el de consola (tecla Inicio, F1, botón guía del mando o clic en el reloj): tarjetas de actividad, trofeos, almacenamiento, mando, media y tienda, barra de accesos rápidos y paneles de notificaciones locales y sonido.
-- **Ajustes del sistema** como página completa estilo PS5: Accesibilidad, Red, Pantalla y video, Sonido, Almacenamiento (barra de espacio usado/libre), Accesorios, Notificaciones, Capturas y galería, Energía y Launcher. Como shell, permite abrir los ajustes del sistema operativo (Windows/Linux), cambiar volumen en Linux, ver red/mandos conectados y suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
+- **Ajustes del sistema** como página completa estilo PS5: Accesibilidad, Red, Pantalla y video, Sonido, Almacenamiento (barra de espacio usado/libre), Accesorios, Notificaciones, Capturas y galería, Energía y Launcher. Pantalla, sonido, red, mandos y almacenamiento se consultan y editan dentro del launcher sin abrir ventanas del sistema; también permite cerrar sesión, suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
 
 Si no se encuentra ningún juego instalado ni agregado manualmente, se muestran juegos de ejemplo desde `games.demo.json`. Estos ejemplos son solo visuales y no se pueden iniciar.
 

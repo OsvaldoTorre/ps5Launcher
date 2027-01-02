@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -254,10 +254,20 @@ function createWindow() {
   });
   win.loadFile('index.html');
 
-  // F11 = pantalla completa
+  // F11 = pantalla completa. Win+G se intercepta mientras el launcher
+  // tiene el foco para que el botón guía no abra Game Bar de Windows;
+  // si Windows lo reserva en algún equipo, el centro de control sigue
+  // abriendo con el botón guía detectado por Gamepad API.
+  const registerGameBarBlock = () => {
+    try { if (!globalShortcut.isRegistered('Super+G')) globalShortcut.register('Super+G', () => {}); } catch {}
+  };
+  win.on('focus', registerGameBarBlock);
+  win.on('blur', () => { try { globalShortcut.unregister('Super+G'); } catch {} });
+  win.on('closed', () => { try { globalShortcut.unregister('Super+G'); } catch {} });
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
+    if ((input.meta || input.key === 'Meta') && /^g$/i.test(input.key || '')) e.preventDefault();
   });
 }
 
@@ -662,10 +672,17 @@ const STORES = {
   gog: 'https://www.gog.com/',
   xbox: 'https://www.xbox.com/es-MX/games/store'
 };
+function restoreParent(parent, wasFullscreen) {
+  if (!parent || parent.isDestroyed()) return;
+  parent.show();
+  if (wasFullscreen && !parent.isFullScreen()) parent.setFullScreen(true);
+  parent.focus();
+}
 function openStoreWindow(parent, url, title) {
+  const wasFullscreen = !!(parent && parent.isFullScreen());
   const w = new BrowserWindow({
     parent, backgroundColor: '#0b0c10', autoHideMenuBar: true, title,
-    fullscreen: !!(parent && parent.isFullScreen()),
+    fullscreen: wasFullscreen,
     webPreferences: { partition: 'persist:stores', contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
@@ -677,6 +694,7 @@ function openStoreWindow(parent, url, title) {
     if (i.key === 'Escape') w.close();
     if (i.alt && i.key === 'ArrowLeft') w.webContents.goBack();
   });
+  w.on('closed', () => restoreParent(parent, wasFullscreen));
 }
 ipcMain.handle('store:open', (e, id) => {
   const url = STORES[id];
@@ -717,11 +735,15 @@ const MEDIA_APPS = {
 const mediaWins = new Map(); // id -> BrowserWindow
 function openMediaAppWindow(parent, id) {
   const appDef = MEDIA_APPS[id];
+  const wasFullscreen = !!(parent && parent.isFullScreen());
   const existing = mediaWins.get(id);
-  if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
+  if (existing && !existing.isDestroyed()) {
+    if (wasFullscreen && !existing.isFullScreen()) existing.setFullScreen(true);
+    existing.show(); existing.focus(); return;
+  }
   const w = new BrowserWindow({
     parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: appDef.name,
-    fullscreen: !!(parent && parent.isFullScreen()),
+    fullscreen: wasFullscreen,
     webPreferences: {
       partition: 'persist:' + (appDef.partition || 'media-' + id) + '-' + activeUser().id,
       preload: path.join(__dirname, 'media-preload.js'),
@@ -741,13 +763,29 @@ function openMediaAppWindow(parent, id) {
     if (i.type !== 'keyDown') return;
     if (i.key === 'Escape' || i.key === 'BrowserBack') {
       ev.preventDefault();
+      // Un toque de B/Esc solo regresa dentro de la app; salir al
+      // launcher exige mantener B (acción close del puente de mando).
       if (w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
-      else w.close();
     }
   });
+  // YouTube TV: sin cajas negras detrás de textos ni subtítulos.
+  const cleanYouTubeText = () => {
+    if (!/youtube\.com|google\.com/.test(w.webContents.getURL())) return;
+    w.webContents.insertCSS(`
+      yt-formatted-string, .yt-core-attributed-string, [class*="title"], [class*="Title"],
+      [class*="metadata"], [class*="Metadata"] { background: transparent !important; }
+      .ytp-caption-window-bottom, .ytp-caption-window-top, .caption-window {
+        background: transparent !important; box-shadow: none !important; }
+      .ytp-caption-segment {
+        background: rgba(0,0,0,.28) !important; border-radius: 6px !important;
+        text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.65) !important; }
+    `).catch(() => {});
+  };
+  w.webContents.on('dom-ready', cleanYouTubeText);
+  w.webContents.on('did-finish-load', cleanYouTubeText);
   w.on('closed', () => {
     if (mediaWins.get(id) === w) mediaWins.delete(id);
-    if (parent && !parent.isDestroyed()) { parent.show(); parent.focus(); }
+    restoreParent(parent, wasFullscreen);
   });
 }
 // Teclas del mando que manda media-preload.js, inyectadas en la app.
@@ -755,7 +793,7 @@ ipcMain.on('media:gamepad', (e, action) => {
   const w = [...mediaWins.values()].find(win => !win.isDestroyed() && win.webContents === e.sender);
   if (!w) return;
   if (action === 'close') { w.close(); return; }
-  const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape' }[action];
+  const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape', PageUp: 'PageUp', PageDown: 'PageDown', Tab: 'Tab', Space: 'Space' }[action];
   if (!keyCode) return;
   w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
   w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
@@ -786,6 +824,51 @@ ipcMain.handle('media:folder-counts', () => {
     catch { out[id] = 0; }
   }
   return out;
+});
+
+const MEDIA_EXTENSIONS = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'],
+  video: ['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v'],
+  audio: ['mp3', 'flac', 'ogg', 'opus', 'm4a', 'aac', 'wav']
+};
+function mediaKind(name) {
+  const ext = path.extname(name).slice(1).toLowerCase();
+  for (const [kind, exts] of Object.entries(MEDIA_EXTENSIONS)) if (exts.includes(ext)) return kind;
+  return 'file';
+}
+function listMediaFiles(dir, depth = 0, out = []) {
+  if (depth > 2 || out.length >= 300) return out;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
+    if (out.length >= 300 || entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) listMediaFiles(full, depth + 1, out);
+    else if (entry.isFile()) {
+      let stat = null;
+      try { stat = fs.statSync(full); } catch {}
+      out.push({
+        name: entry.name, path: full, url: pathToFileURL(full).href,
+        kind: mediaKind(entry.name), size: stat?.size || 0, modified: stat?.mtimeMs || 0
+      });
+    }
+  }
+  return out;
+}
+ipcMain.handle('media:list-folder', (_e, id) => {
+  const dir = mediaFolderPath(id);
+  if (!dir) return { ok: false, error: 'Carpeta no válida.', items: [] };
+  fs.mkdirSync(dir, { recursive: true });
+  const items = listMediaFiles(dir).sort((a, b) => b.modified - a.modified);
+  return { ok: true, folder: dir, items };
+});
+ipcMain.handle('media:open-file', async (_e, filePath) => {
+  const target = path.resolve(String(filePath || ''));
+  const allowed = Object.keys(MEDIA_FOLDERS).map(mediaFolderPath).filter(Boolean)
+    .some(dir => target === dir || target.startsWith(path.resolve(dir) + path.sep));
+  if (!allowed || !fs.existsSync(target)) return { ok: false, error: 'Archivo no permitido o no encontrado.' };
+  const err = await shell.openPath(target);
+  return err ? { ok: false, error: err } : { ok: true };
 });
 
 // ---------- Ajustes del sistema operativo (shell) ----------
@@ -845,7 +928,8 @@ ipcMain.handle('os:info', async () => {
     online: net.online,
     networks: nets,
     displays,
-    volume: process.platform === 'linux' ? await linuxVolume() : null
+    volume: process.platform === 'linux' ? await linuxVolume()
+      : process.platform === 'win32' ? { percent: null, muted: null, windowsKeys: true } : null
   };
 });
 // Solo acciones de una lista blanca: el renderer nunca manda comandos.
@@ -878,7 +962,17 @@ ipcMain.handle('os:action', async (e, action) => {
     case 'volume-up':
     case 'volume-down':
     case 'volume-mute': {
-      if (!isLinux) return { ok: false, error: 'En Windows el volumen se cambia desde Ajustes de sonido.' };
+      if (isWin) {
+        // Teclas multimedia fijas de Windows, sin abrir Ajustes y sin
+        // comandos que vengan del renderer.
+        const vk = action === 'volume-up' ? '0xAF' : action === 'volume-down' ? '0xAE' : '0xAD';
+        const script = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, System.UIntPtr dwExtraInfo);' -Name Native -Namespace Win32; "
+          + `[Win32.Native]::keybd_event(${vk},0,0,[System.UIntPtr]::Zero); [Win32.Native]::keybd_event(${vk},0,2,[System.UIntPtr]::Zero)`;
+        const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+        return r.ok ? { ok: true, volume: { percent: null, muted: null, windowsKeys: true } }
+          : { ok: false, error: 'No se pudo cambiar el volumen en Windows.' };
+      }
+      if (!isLinux) return { ok: false, error: 'Este sistema no permite cambiar el volumen desde el launcher.' };
       const delta = action === 'volume-up' ? '5%+' : action === 'volume-down' ? '5%-' : null;
       const wp = delta
         ? await run('wpctl', ['set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', delta])
