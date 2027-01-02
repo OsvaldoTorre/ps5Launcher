@@ -858,9 +858,13 @@ body.reduce-motion #ambient-particles{display:none}
 .detail-thumb:hover{transform:translateY(-2px)}
 .detail-thumb.focused{box-shadow:0 0 0 2px #fff;transform:translateY(-2px) scale(1.02)}
 /* Todas las apps, cuadrícula como el video */
-#all-apps{position:absolute;inset:0;z-index:25;padding:34px 52px;
+#all-apps{position:absolute;inset:0;z-index:60;padding:34px 52px;animation:none;
   background:radial-gradient(ellipse 60% 46% at 50% -6%,rgba(150,180,230,.24),transparent 70%),linear-gradient(165deg,#101626,#05070b 62%)}
 #all-apps[hidden]{display:none!important}
+/* Con Todas las apps abierta, Media y la barra superior no se pintan:
+   nada encimado ni parpadeo al abrir/regresar. */
+body.all-apps-open #top,body.all-apps-open #media,
+body.all-apps-open #shelf,body.all-apps-open #hero{visibility:hidden}
 .all-apps-head{display:flex;align-items:center;gap:16px}
 .all-apps-head h2{font-size:28px;font-weight:300}
 #all-apps-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:26px 18px;margin-top:38px}

@@ -1623,6 +1623,13 @@
   let overlay = null; // 'profile' | 'gameform' | 'confirm'
   let overlayFocus = [];
   let overlayIdx = 0;
+  // Todas las apps: instante de apertura y foco de Media al que volver.
+  // La misma pulsación que abre no debe cerrar/abrir otra cosa (rebote
+  // de A/B o doble Enter/clic): se ignora la entrada unos ms.
+  let allAppsOpenedAt = 0;
+  let allAppsReturn = null;
+  const allAppsJustOpened = () =>
+    overlay === 'allapps' && performance.now() - allAppsOpenedAt < 400;
   let editingGameId = null;
   let confirmAction = null;
   let confirmReturn = null;
@@ -1839,6 +1846,8 @@
     localMediaFolder = folder;
     $('#local-media-title').textContent = title || 'Media';
     $('#local-media-count').textContent = 'Cargando…';
+    $('#all-apps').hidden = true;
+    document.body.classList.remove('all-apps-open');
     $('#local-media').hidden = false;
     overlay = 'local-media';
     const grid = $('#local-media-grid'); grid.replaceChildren(el('p', 'search-empty', 'Cargando archivos…'));
@@ -1901,6 +1910,7 @@
     ensureVisible(node);
   }
   function moveOverlay(dx, dy) {
+    if (allAppsJustOpened()) return; // stick aún empujado al abrir
     if (overlay === 'osk') { if (keyboard.move(dx, dy)) playScrollSound(); return; }
     if (overlay === 'settings') { moveSettings(dx, dy); return; }
     if (overlay === 'search') { moveSearch(dx, dy); return; }
@@ -1927,6 +1937,7 @@
     if (overlayIdx !== before) playScrollSound();
   }
   function activateOverlay() {
+    if (allAppsJustOpened()) return; // doble A/Enter no abre la 1ª app
     if (overlay === 'settings') {
       if (settingsZone === 'back') { playSystemSound('back'); closeOverlay(); return; }
       if (settingsZone === 'cats') { settingsZone = 'rows'; settingsRow = 0; settingsAction = 0; paintSettings(); return; }
@@ -1969,9 +1980,18 @@
     ccPanel = null;
     oskTarget = null;
     oskReturn = null;
+    const wasAllApps = overlay === 'allapps';
     overlay = null;
     overlayFocus = [];
+    document.body.classList.remove('all-apps-open');
     if (document.activeElement) document.activeElement.blur();
+    if (wasAllApps && allAppsReturn) {
+      // Regreso limpio: foco donde estaba en Media (mosaico o «Ver todas»).
+      mediaIdx = MEDIA_APPS.length;
+      zone = allAppsReturn.zone;
+      mediaBtn = allAppsReturn.mediaBtn;
+      allAppsReturn = null;
+    }
     if (tab === 'media') renderMedia();
   }
   function openProfile(tabName) {
@@ -2327,6 +2347,8 @@
     // aceptar sobre la barra de búsqueda con el mando.
     if (overlay === 'search' || overlay === 'osk') return;
     stopMediaTrailer();
+    $('#all-apps').hidden = true;
+    document.body.classList.remove('all-apps-open');
     $('#search').hidden = false;
     $('#search-input').value = '';
     renderSearchResults();
@@ -2933,25 +2955,44 @@
 
   // ---------- Todas las apps de media, cuadrícula como el video ----------
   function openAllApps() {
+    if (overlay === 'allapps') return; // doble Enter/clic: no reconstruir
     stopMediaTrailer();
+    allAppsReturn = { zone, mediaBtn };
     const grid = $('#all-apps-grid');
-    grid.replaceChildren();
-    MEDIA_APPS.forEach(app => {
-      const b = el('button', 'all-app');
-      const tile = el('span', 'all-app-tile');
-      tile.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
-      tile.append(mediaImage(app, 'all-app-image'));
-      b.append(tile, el('span', 'all-app-name', app.name));
-      b.addEventListener('click', () => openMediaApp(app));
-      grid.append(b);
-    });
-    $('#all-apps').hidden = false;
+    // La cuadrícula se construye una sola vez: reconstruirla en cada
+    // apertura recargaba los iconos y parpadeaba.
+    if (!grid.children.length) {
+      MEDIA_APPS.forEach(app => {
+        const b = el('button', 'all-app');
+        const tile = el('span', 'all-app-tile');
+        tile.style.background = `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`;
+        tile.append(mediaImage(app, 'all-app-image'));
+        b.append(tile, el('span', 'all-app-name', app.name));
+        b.addEventListener('click', () => {
+          if (!allAppsJustOpened()) openMediaApp(app);
+        });
+        grid.append(b);
+      });
+    }
+    // Todo en el mismo fotograma: fondo de Media oculto, foco puesto
+    // y solo entonces se muestra la pantalla (sin capas encimadas).
     overlay = 'allapps';
     overlayFocus = [...grid.querySelectorAll('.all-app'), $('#all-apps-back')];
     overlayIdx = 0;
     paintOverlayFocus();
+    document.body.classList.add('all-apps-open');
+    $('#all-apps').hidden = false;
+    allAppsOpenedAt = performance.now();
+    // Ruta mando: la pulsación que abrió (A, y un posible rebote de B
+    // o stick aún empujado) no se lee dentro de la cuadrícula hasta
+    // soltar todo, como en la superposición del botón guía. Con mouse
+    // no hay botones presionados y se limpia solo en el primer poll.
+    suppressAcceptUntilRelease = true;
   }
-  $('#all-apps-back').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
+  $('#all-apps-back').addEventListener('click', () => {
+    if (allAppsJustOpened()) return; // clic que atravesó al abrir
+    playSystemSound('back'); closeOverlay();
+  });
 
   // ---------- Canales de TV, guía tipo LG Channels ----------
   // Solo servicios oficiales, gratuitos y legales en México; cada uno
@@ -2991,6 +3032,7 @@
       list.append(row);
     });
     $('#all-apps').hidden = true;
+    document.body.classList.remove('all-apps-open');
     $('#tv-guide').hidden = false;
     overlay = 'tvguide';
     overlayFocus = [...list.querySelectorAll('.tv-row'), $('#tv-back')];
@@ -3156,6 +3198,7 @@
     tab === 'library' || tab === 'explore' || tab === 'store' ||
     (tab === 'media' && zone === 'media-row'));
   const goBack = (force = false) => {
+    if (allAppsJustOpened()) return; // el B/Escape de la misma pulsación
     if (overlay === 'osk') { playSystemSound('back'); closeKeyboard(false); }
     else if (overlay) { playSystemSound('back'); closeOverlay(); }
     else if (isSectionExit() && !force) {
@@ -3321,7 +3364,9 @@
       const active = p.buttons.some(x => x.pressed) || Math.abs(axis(0)) > .45 || Math.abs(axis(1)) > .45;
       if (active) setControllerMode(true);
       if (suppressAcceptUntilRelease) {
-        if (!p.buttons.some(x => x.pressed)) suppressAcceptUntilRelease = false;
+        if (!p.buttons.some(x => x.pressed) &&
+            Math.abs(axis(0)) <= .45 && Math.abs(axis(1)) <= .45)
+          suppressAcceptUntilRelease = false;
         else { requestAnimationFrame(poll); return; }
       }
       // Stick izquierdo por eje dominante: empujar de lado no debe
