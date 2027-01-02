@@ -760,7 +760,7 @@ function sendMediaToBackground(id, { focusHome = true } = {}) {
   if (focusHome) focusLauncher();
   return true;
 }
-async function mediaControl(id, action) {
+async function mediaControl(id, action, value) {
   const w = mediaWins.get(id);
   if (!w || w.isDestroyed()) return { ok: false, error: 'Esa app ya no está abierta.' };
   // OJO: nada de selectores combinados con comas para reproducir: el
@@ -824,9 +824,33 @@ async function mediaControl(id, action) {
       return 'media';
     }
     if (act === 'mute') { if (!m) return ''; m.muted = !m.muted; return 'media'; }
+    if (act === 'vol-set') {
+      if (!m) return '';
+      m.muted = false;
+      m.volume = Math.max(0, Math.min(1, Number(${JSON.stringify(value)}) || 0));
+      return 'media';
+    }
     return '';
   })()`;
   const before = await mediaPlayback(id);
+  if (action === 'fullscreen') {
+    // Pantalla completa del video si la app trae uno; si no (Spotify,
+    // menús), la ventana de la app entra/sale de pantalla completa.
+    let how = '';
+    try {
+      how = await w.webContents.executeJavaScript(`(async () => {
+        const m = document.querySelector('video');
+        try {
+          if (document.fullscreenElement) { await document.exitFullscreen(); return 'video-exit'; }
+          if (m) { await m.requestFullscreen(); return 'video'; }
+        } catch {}
+        return '';
+      })()`, true);
+    } catch {}
+    if (!how) { w.setFullScreen(!w.isFullScreen()); how = 'window'; }
+    w.show(); w.focus();
+    return { ok: true, how, playback: await mediaPlayback(id) };
+  }
   let how = '';
   try { how = await w.webContents.executeJavaScript(script, true); } catch {}
   const trusted = /control-button-|\.ytp-/.test(how);
@@ -1661,6 +1685,15 @@ ipcMain.on('media:gamepad', (e, action) => {
     return;
   }
   if (action === 'close') { w.close(); return; }
+  // Controles de la app dentro de Media/web: pantalla completa de la
+  // ventana cuando no hay video, y volumen del sistema como respaldo
+  // cuando la página no expone elemento de audio (p. ej. antes de
+  // reproducir en Spotify).
+  if (action === 'toggle-fullscreen') { w.setFullScreen(!w.isFullScreen()); return; }
+  if (action === 'app-volume-up' || action === 'app-volume-down' || action === 'app-volume-mute') {
+    osAction(action.replace('app-', ''), w).catch(() => {});
+    return;
+  }
   // Navegación estilo Edge en Xbox: LT/RT zoom, LB/RB historial.
   if (action === 'zoom-in' || action === 'zoom-out' || action === 'zoom-reset') {
     const cur = w.webContents.getZoomFactor();
@@ -1800,9 +1833,25 @@ ipcMain.handle('overlay:action', async (_e, action, id) => {
       w.close();
       return { ok: true, state: await multitaskState() };
     }
+    case 'fullscreen-media': {
+      if (!MEDIA_APPS[id]) return { ok: false, error: 'App de media no válida.' };
+      // Abrir la app y llevar su video/ventana a pantalla completa;
+      // la superposición se retira para verla.
+      overlayReturn = null; hideOverlay();
+      openMediaAppWindow(mainWin, id);
+      setTimeout(() => mediaControl(id, 'fullscreen').catch(() => {}), 650);
+      return { ok: true };
+    }
     case 'playpause': case 'next': case 'prev':
-    case 'vol-up': case 'vol-down': case 'mute': {
-      const r = await mediaControl(id, action);
+    case 'vol-up': case 'vol-down': case 'mute': case 'vol-set': {
+      // vol-set viaja como id:valor (0..1) desde el deslizador.
+      let appId = id, value;
+      if (action === 'vol-set') {
+        const cut = String(id).lastIndexOf(':');
+        appId = String(id).slice(0, cut);
+        value = Number(String(id).slice(cut + 1));
+      }
+      const r = await mediaControl(appId, action, value);
       return { ...r, state: await multitaskState() };
     }
     case 'clear-web-data': {

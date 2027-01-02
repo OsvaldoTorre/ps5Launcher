@@ -28,6 +28,7 @@ let suspended = false, suppressUntilRelease = false;
 ipcRenderer.on('media:suspend', (_e, on) => {
   if (suspended && !on) suppressUntilRelease = true;
   suspended = !!on;
+  if (suspended) hideDock();
   Object.keys(held).forEach(k => delete held[k]);
   acceptDown = false; backSince = 0;
 });
@@ -229,6 +230,10 @@ function clickCursor() {
   // A = clic donde está el cursor, como en Edge: lo que haya en ese
   // punto exacto, no el elemento que quedó enfocado antes.
   const target = document.elementFromPoint(cursorX, cursorY);
+  if (target === dockHost && dockRoot) {
+    dockRoot.elementFromPoint(cursorX, cursorY)?.click?.();
+    return true;
+  }
   if (!target || target === document.body || target === document.documentElement) return false;
   const clickable = target.closest?.(CLICKABLE);
   if (!clickable) {
@@ -278,6 +283,230 @@ function playbackAction(kind) {
   }
   return false;
 }
+
+
+// ---------- Controles de la app (barra flotante tipo consola) ----------
+// La misma barra que en la superposición, dentro de Media/web:
+// anterior · pausa grande · siguiente | volumen con deslizador |
+// pantalla completa · cerrar. Iconos de línea, etiquetas bajo cada
+// botón. Vive oculta para no tapar la app: aparece con el botón
+// Menú del mando, Alt+M, el mouse cerca del borde inferior o al
+// pausar con X, y se retira sola. YouTube TV no la lleva: ya trae
+// mando nativo y sus controles van en la superposición.
+const isMediaAppHost = /(^|\.)(spotify|netflix|disneyplus|primevideo|max|twitch|crunchyroll|pluto|vix|tubitv|plex|canela)\./
+  .test(location.hostname);
+let dockHost = null, dockRoot = null, dockOpen = false, dockFocus = false;
+let dockIdx = 1, dockHideTimer = null, dockTick = null, closeArmedUntil = 0;
+const DOCK_ICON = {
+  prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="M18 6l-8 6 8 6z" fill="currentColor" stroke="none"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14"/><path d="M6 6l8 6-8 6z" fill="currentColor" stroke="none"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.9" y="5" width="3.6" height="14" rx="1.2"/></svg>',
+  vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor" stroke="none"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path d="M18 6.8a7.4 7.4 0 0 1 0 10.4"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor" stroke="none"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>',
+  full: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+};
+function dockMedia() { return document.querySelector('video, audio'); }
+function buildDock() {
+  if (dockHost || isYouTubeTv || !document.body) return dockHost;
+  dockHost = document.createElement('div');
+  dockHost.id = 'ps5-app-dock';
+  dockHost.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translate(-50%,160%);'
+    + 'z-index:2147483644;opacity:0;pointer-events:none;'
+    + 'transition:transform .34s cubic-bezier(.2,.8,.2,1),opacity .25s;'
+    + 'font-family:system-ui,"Segoe UI",sans-serif';
+  dockRoot = dockHost.attachShadow({ mode: 'open' });
+  dockRoot.innerHTML = `<style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    .bar{display:flex;align-items:center;gap:4px;padding:9px 12px;border-radius:999px;
+      background:rgba(8,10,16,.78);backdrop-filter:blur(16px);color:#fff;
+      box-shadow:inset 0 0 0 1px rgba(255,255,255,.16),0 24px 64px rgba(0,0,0,.6)}
+    .now{max-width:210px;padding:0 12px 0 8px;overflow:hidden}
+    .now .t{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .now .s{font-size:11.5px;color:rgba(255,255,255,.66);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+    @media (max-width:900px){.now{display:none}}
+    .sep{width:1px;align-self:stretch;margin:7px 6px;background:rgba(255,255,255,.16)}
+    button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+      width:58px;height:60px;border:0;border-radius:999px;background:transparent;color:#fff;
+      font:inherit;cursor:pointer;transition:transform .15s,background .15s,color .15s,box-shadow .15s}
+    button svg{width:24px;height:24px;flex:none;pointer-events:none}
+    button .lb{font-size:9.5px;font-weight:500;letter-spacing:.2px;color:rgba(255,255,255,.72);
+      white-space:nowrap;pointer-events:none}
+    button:hover{background:rgba(255,255,255,.15)}
+    button.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff,0 10px 28px rgba(0,0,0,.5);
+      transform:translateY(-2px) scale(1.06)}
+    button.focused .lb{color:rgba(0,0,0,.66)}
+    button.play{width:66px;height:66px;background:#f4f4f6;color:#111;box-shadow:0 12px 32px rgba(0,0,0,.55)}
+    button.play svg{width:28px;height:28px}
+    button.play .lb{color:rgba(0,0,0,.66)}
+    button.play.focused{box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(43,91,255,.65),0 14px 36px rgba(0,0,0,.55)}
+    button.wide{width:84px}
+    button.danger{color:#ff9aa4}
+    button.danger .lb{color:rgba(255,154,164,.85)}
+    button.danger.focused,button.danger.armed{background:#ff5a6e;color:#fff;box-shadow:0 0 0 2px #ffb3bb}
+    button.danger.focused .lb,button.danger.armed .lb{color:rgba(255,255,255,.88)}
+    .vol{display:flex;align-items:center;gap:2px}
+    .vol button{width:50px}
+    input[type=range]{-webkit-appearance:none;appearance:none;width:92px;height:60px;
+      background:transparent;cursor:pointer;border-radius:999px}
+    input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:99px;
+      background:linear-gradient(90deg,#fff var(--fill,50%),rgba(255,255,255,.28) var(--fill,50%))}
+    input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:17px;height:17px;margin-top:-6px;
+      border-radius:50%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.55)}
+    input[type=range].focused{outline:none;box-shadow:inset 0 0 0 2px #fff;background:rgba(255,255,255,.12)}
+    input[type=range]:disabled{opacity:.35;cursor:default}
+    .pct{font-size:12.5px;font-weight:500;color:rgba(255,255,255,.85);min-width:42px;text-align:center}
+  </style>
+  <div class="bar" role="toolbar" aria-label="Controles de la aplicación">
+    <div class="now"><div class="t"></div><div class="s"></div></div>
+    <button data-act="prev" aria-label="Anterior">${DOCK_ICON.prev}<span class="lb">Anterior</span></button>
+    <button data-act="play" class="play" aria-label="Pausar">${DOCK_ICON.pause}<span class="lb">Pausar</span></button>
+    <button data-act="next" aria-label="Siguiente">${DOCK_ICON.next}<span class="lb">Siguiente</span></button>
+    <span class="sep"></span>
+    <div class="vol">
+      <button data-act="mute" aria-label="Silenciar">${DOCK_ICON.vol}<span class="lb">Volumen</span></button>
+      <input data-act="slider" type="range" min="0" max="100" step="5" aria-label="Volumen">
+      <span class="pct">—</span>
+    </div>
+    <span class="sep"></span>
+    <button data-act="full" class="wide" aria-label="Pantalla completa">${DOCK_ICON.full}<span class="lb">Pantalla completa</span></button>
+    <button data-act="close" class="danger" aria-label="Cerrar aplicación">${DOCK_ICON.close}<span class="lb">Cerrar</span></button>
+  </div>`;
+  dockRoot.querySelectorAll('button').forEach(b =>
+    b.addEventListener('click', () => dockAction(b.dataset.act)));
+  const slider = dockRoot.querySelector('[data-act="slider"]');
+  slider.addEventListener('input', () => {
+    const m = dockMedia();
+    if (m) { m.muted = false; m.volume = Number(slider.value) / 100; }
+    paintDock();
+    scheduleDockHide();
+  });
+  dockHost.addEventListener('mouseenter', () => clearTimeout(dockHideTimer));
+  dockHost.addEventListener('mouseleave', () => scheduleDockHide());
+  document.body.appendChild(dockHost);
+  return dockHost;
+}
+function dockItems() {
+  return dockRoot ? [...dockRoot.querySelectorAll('[data-act]')] : [];
+}
+function paintDock() {
+  if (!dockRoot) return;
+  const m = dockMedia();
+  const playing = m && !m.paused;
+  const play = dockRoot.querySelector('[data-act="play"]');
+  play.innerHTML = (playing ? DOCK_ICON.pause : DOCK_ICON.play)
+    + `<span class="lb">${playing ? 'Pausar' : 'Reproducir'}</span>`;
+  play.setAttribute('aria-label', playing ? 'Pausar' : 'Reproducir');
+  const mute = dockRoot.querySelector('[data-act="mute"]');
+  mute.innerHTML = (m?.muted ? DOCK_ICON.mute : DOCK_ICON.vol)
+    + `<span class="lb">${m?.muted ? 'Silencio' : 'Volumen'}</span>`;
+  const slider = dockRoot.querySelector('[data-act="slider"]');
+  slider.disabled = !m;
+  if (m && document.activeElement !== dockHost) slider.value = String(Math.round(m.volume * 100));
+  slider.style.setProperty('--fill', slider.value + '%');
+  dockRoot.querySelector('.pct').textContent =
+    m ? (m.muted ? 'Silencio' : slider.value + '%') : '—';
+  const meta = navigator.mediaSession?.metadata;
+  dockRoot.querySelector('.now .t').textContent =
+    meta?.title || document.title || location.hostname;
+  dockRoot.querySelector('.now .s').textContent =
+    [meta?.artist, playing ? 'Sonando' : m ? 'En pausa' : ''].filter(Boolean).join(' · ');
+  const close = dockRoot.querySelector('[data-act="close"]');
+  const armed = Date.now() < closeArmedUntil;
+  close.classList.toggle('armed', armed);
+  close.querySelector('.lb').textContent = armed ? '¿Cerrar?' : 'Cerrar';
+  dockItems().forEach((n, i) =>
+    n.classList.toggle('focused', dockFocus && i === dockIdx));
+}
+function scheduleDockHide(ms = 3200) {
+  clearTimeout(dockHideTimer);
+  if (dockFocus) return;
+  dockHideTimer = setTimeout(() => hideDock(), ms);
+}
+function showDock(focus = false, autohideMs = 3200) {
+  if (isYouTubeTv || suspended) return;
+  if (!buildDock()) return;
+  dockOpen = true;
+  if (focus) { dockFocus = true; clearTimeout(dockHideTimer); }
+  dockHost.style.transform = 'translate(-50%,0)';
+  dockHost.style.opacity = '1';
+  dockHost.style.pointerEvents = 'auto';
+  paintDock();
+  clearInterval(dockTick);
+  dockTick = setInterval(paintDock, 600);
+  if (!dockFocus) scheduleDockHide(autohideMs);
+}
+function hideDock() {
+  dockOpen = false; dockFocus = false; closeArmedUntil = 0;
+  clearTimeout(dockHideTimer);
+  clearInterval(dockTick);
+  if (dockHost) {
+    dockHost.style.transform = 'translate(-50%,160%)';
+    dockHost.style.opacity = '0';
+    dockHost.style.pointerEvents = 'none';
+  }
+  paintDock();
+}
+function toggleDockFocus() {
+  if (dockOpen && dockFocus) hideDock();
+  else { dockIdx = 1; showDock(true); }
+}
+function dockMove(dx) {
+  const items = dockItems();
+  if (!items.length) return;
+  // El deslizador no es parada de foco (atraparía izquierda/derecha):
+  // se salta; el volumen se ajusta con arriba/abajo sobre Volumen y
+  // con el mouse arrastrando el deslizador.
+  let next = dockIdx + dx;
+  if (items[next]?.dataset.act === 'slider') next += dx;
+  dockIdx = Math.max(0, Math.min(items.length - 1, next));
+  paintDock();
+}
+function dockVolume(dir) {
+  const m = dockMedia();
+  if (m) {
+    m.muted = false;
+    m.volume = Math.max(0, Math.min(1, m.volume + dir * .1));
+  } else send(dir > 0 ? 'app-volume-up' : 'app-volume-down');
+  paintDock();
+}
+async function dockAction(act) {
+  const m = dockMedia();
+  if (act === 'prev' || act === 'next') playbackAction(act);
+  else if (act === 'play') playbackAction('toggle');
+  else if (act === 'mute') {
+    if (m) m.muted = !m.muted; else send('app-volume-mute');
+  } else if (act === 'full') {
+    // Video a pantalla completa si lo hay; si no, la ventana de la app.
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else if (document.querySelector('video'))
+        await document.querySelector('video').requestFullscreen();
+      else send('toggle-fullscreen');
+    } catch { send('toggle-fullscreen'); }
+  } else if (act === 'close') {
+    // Cerrar de verdad pide un segundo toque, sin ventana modal que
+    // robe el mando: el botón se pone rojo «¿Cerrar?».
+    if (Date.now() < closeArmedUntil) { send('close'); return; }
+    closeArmedUntil = Date.now() + 3000;
+    paintDock();
+    setTimeout(paintDock, 3100);
+    scheduleDockHide(3400);
+    return;
+  } else return;
+  showDock(dockFocus);
+  setTimeout(paintDock, 350);
+}
+// Mouse cerca del borde inferior: la barra asoma, como en consola.
+window.addEventListener('mousemove', e => {
+  if (!e.isTrusted || isYouTubeTv || suspended || osk || picker) return;
+  if (e.clientY > innerHeight - 96) showDock(false);
+  else if (dockOpen && !dockFocus && e.clientY > innerHeight - 190) scheduleDockHide();
+}, true);
+document.addEventListener('fullscreenchange', () => {
+  if (dockOpen) showDock(dockFocus);
+});
 
 function isPlayControl(elm) {
   const label = (elm.getAttribute?.('aria-label') || elm.title || '').trim();
@@ -889,6 +1118,15 @@ function focusSearch() {
 }
 
 function directionAction(dir) {
+  if (dockFocus) {
+    const onVolume = dockItems()[dockIdx]?.dataset.act === 'mute';
+    if (dir === 'Left') dockMove(-1);
+    else if (dir === 'Right') dockMove(1);
+    else if (dir === 'Up' && onVolume) dockVolume(1);
+    else if (dir === 'Down' && onVolume) dockVolume(-1);
+    else if (dir === 'Down') hideDock();
+    return;
+  }
   if (picker) {
     if (pickerKind === 'date') {
       if (dir === 'Left') pickerIdx = Math.max(0, pickerIdx - 1);
@@ -913,6 +1151,11 @@ function directionAction(dir) {
   spatialMove(dir);
 }
 function acceptAction() {
+  if (dockFocus) {
+    const item = dockItems()[dockIdx];
+    if (item?.dataset.act !== 'slider') item?.click();
+    return;
+  }
   if (picker) { choosePickerItem(); return; }
   if (osk) { oskFocusables()[oskIdx]?.click(); return; }
   if (!isYouTubeTv && cursorMode && performance.now() < cursorVisibleUntil) { clickCursor(); return; }
@@ -953,12 +1196,12 @@ function poll() {
     if (anyButton || anyAxis) setPadMode(true);
     // Stick izquierdo: cursor libre estilo Edge en Xbox.
     const lx = axis(0), ly = axis(1);
-    if (!osk && !picker && (Math.abs(lx) > .14 || Math.abs(ly) > .14)) {
+    if (!osk && !picker && !dockFocus && (Math.abs(lx) > .14 || Math.abs(ly) > .14)) {
       moveCursor(lx * Math.abs(lx) * 17, ly * Math.abs(ly) * 17);
     }
     // En teclado/selector el stick izquierdo mueve el foco de la
     // tarjeta, como la cruceta.
-    if ((osk || picker) && (Math.abs(lx) > .5 || Math.abs(ly) > .5)) {
+    if ((osk || picker || dockFocus) && (Math.abs(lx) > .5 || Math.abs(ly) > .5)) {
       const horiz = Math.abs(lx) >= Math.abs(ly);
       pulse('stick-dir', true, () => directionAction(
         horiz ? (lx < 0 ? 'Left' : 'Right') : (ly < 0 ? 'Up' : 'Down')),
@@ -986,11 +1229,13 @@ function poll() {
       pulse('rt', b(7), () => { if (pickerKind === 'date') adjustPickerField(10); else if (!osk && !picker && !isYouTubeTv) send('zoom-in'); }, true, .7);
     }
     pulse('guide', b(16), () => send('guide'), false);
+    // Botón Menú/Options: controles de la app con foco de mando.
+    pulse('menu', b(9), () => { if (!osk && !picker) toggleDockFocus(); }, false);
     pulse('y', b(3), () => { if (picker) { pickerIdx = 0; paintPicker(); } else if (osk) pressOsk('⌫'); else focusSearch(); }, false);
     pulse('x', b(2), () => {
       if (picker && pickerKind !== 'date') { pickerIdx = pickerItems().length - 1; paintPicker(); }
       else if (osk) pressOsk('Espacio');
-      else if (!picker) playbackAction('toggle');
+      else if (!picker) { playbackAction('toggle'); showDock(false); }
     }, false);
     const accept = b(0);
     if (accept && !acceptDown) acceptAction();
@@ -1012,7 +1257,8 @@ function poll() {
     if (!back && backSince) {
       hideHoldNotice();
       if (!backClosed) {
-        if (picker) closePicker();
+        if (dockFocus) hideDock();
+        else if (picker) closePicker();
         else if (osk) closeOsk();
         else send('Escape');
       }
@@ -1028,6 +1274,15 @@ window.addEventListener('keydown', e => {
   const dir = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' }[e.key];
   const active = document.activeElement;
   const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+  if (e.altKey && (e.key === 'm' || e.key === 'M')) {
+    e.preventDefault(); toggleDockFocus(); return;
+  }
+  if (dockFocus) {
+    if (dir) { e.preventDefault(); directionAction(dir); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); acceptAction(); }
+    else if (e.key === 'Escape') { e.preventDefault(); hideDock(); }
+    return;
+  }
   if (picker) {
     if (dir) { e.preventDefault(); directionAction(dir); }
     else if (e.key === 'Enter') { e.preventDefault(); acceptAction(); }
@@ -1078,7 +1333,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const hint = document.createElement('div');
   hint.textContent = isYouTubeTv
     ? '○ volver · Mantén ○: segundo plano · Guía: superposición'
-    : 'Stick izq.: cursor · A clic · ○ atrás · Stick der.: desplazar · LT/RT zoom · LB/RB atrás/adelante · Guía: borrar datos de esta página';
+    : 'Stick izq.: cursor · A clic · ○ atrás · Menú: controles de la app · LT/RT zoom · LB/RB atrás/adelante · Guía: superposición';
+  if (isMediaAppHost) setTimeout(() => showDock(false, 4200), 900);
   hint.style.cssText = 'position:fixed;left:28px;bottom:24px;z-index:2147483645;'
     + 'background:rgba(10,12,20,.58);backdrop-filter:blur(12px);color:#fff;'
     + 'font:500 14px system-ui,sans-serif;padding:9px 16px;border-radius:999px;'
