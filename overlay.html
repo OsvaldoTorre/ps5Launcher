@@ -88,28 +88,22 @@
     box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 18px 44px rgba(0,0,0,.5)}
   .dock-sep{width:1px;align-self:stretch;margin:6px 6px;background:rgba(255,255,255,.16)}
   .ctl{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-    width:56px;height:58px;border:0;border-radius:999px;background:transparent;color:#fff;
+    width:52px;height:52px;border:0;border-radius:999px;background:transparent;color:#fff;
     font:inherit;cursor:pointer;transition:transform .15s,background .15s,color .15s,box-shadow .15s}
   .ctl svg{width:23px;height:23px;flex:none}
-  .ctl .ctl-label{font-size:9.5px;font-weight:500;letter-spacing:.2px;color:rgba(255,255,255,.72);
-    white-space:nowrap}
   .ctl:hover{background:rgba(255,255,255,.14)}
   .ctl.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff,0 10px 28px rgba(0,0,0,.5);
     transform:translateY(-2px) scale(1.06)}
-  .ctl.focused .ctl-label{color:rgba(0,0,0,.66)}
-  .ctl.play{width:64px;height:64px;background:#f4f4f6;color:#111;
+  .ctl.play{width:60px;height:60px;background:#f4f4f6;color:#111;
     box-shadow:0 12px 32px rgba(0,0,0,.55)}
   .ctl.play svg{width:27px;height:27px}
-  .ctl.play .ctl-label{color:rgba(0,0,0,.66)}
   .ctl.play.focused{box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(43,91,255,.65),0 14px 36px rgba(0,0,0,.55)}
-  .ctl.wide{width:82px}
+  .ctl.wide{width:52px}
   .ctl.danger{color:#ff9aa4}
-  .ctl.danger .ctl-label{color:rgba(255,154,164,.85)}
   .ctl.danger.focused{background:#ff5a6e;color:#fff;box-shadow:0 0 0 2px #ffb3bb}
-  .ctl.danger.focused .ctl-label{color:rgba(255,255,255,.85)}
   .vol-cluster{display:flex;align-items:center;gap:2px;padding:0 2px;border-radius:999px}
   .vol-cluster .ctl{width:48px}
-  .vol-slider{-webkit-appearance:none;appearance:none;width:86px;height:58px;background:transparent;
+  .vol-slider{-webkit-appearance:none;appearance:none;width:86px;height:52px;background:transparent;
     cursor:pointer;border-radius:999px}
   .vol-slider::-webkit-slider-runnable-track{height:5px;border-radius:99px;
     background:linear-gradient(90deg,#fff var(--fill,50%),rgba(255,255,255,.28) var(--fill,50%))}
@@ -452,7 +446,7 @@
       // Barra de controles de la app, reimaginada tipo consola:
       // anterior · pausa grande · siguiente | volumen con deslizador
       // | pantalla completa · cerrar. Iconos de línea (SVG), con
-      // etiqueta bajo cada uno; mando, mouse y teclado por igual.
+      // iconos solos, sin textos; tooltip y aria-label con el nombre.
       const ICON = {
         prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="M18 6l-8 6 8 6z" fill="currentColor" stroke="none"/></svg>',
         next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14"/><path d="M6 6l8 6-8 6z" fill="currentColor" stroke="none"/></svg>',
@@ -467,7 +461,6 @@
       const mk = (icon, label, fn, opts = {}) => {
         const b = el('button', 'ctl' + (opts.play ? ' play' : '') + (opts.danger ? ' danger' : '') + (opts.wide ? ' wide' : ''));
         b.innerHTML = ICON[icon];
-        b.append(el('span', 'ctl-label', label));
         b.dataset.key = app.id + ':' + (opts.key || label);
         b.setAttribute('aria-label', label + ' en ' + app.name);
         b.title = label;
@@ -487,7 +480,6 @@
       const muted = !!app.playback?.muted;
       const muteBtn = el('button', 'ctl');
       muteBtn.innerHTML = ICON[muted ? 'mute' : 'vol'];
-      muteBtn.append(el('span', 'ctl-label', muted ? 'Silencio' : 'Volumen'));
       muteBtn.dataset.key = app.id + ':mute';
       muteBtn.setAttribute('aria-label',
         (muted ? 'Quitar silencio en ' : 'Silenciar ') + app.name);

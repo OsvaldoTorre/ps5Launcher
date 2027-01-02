@@ -328,27 +328,21 @@ function buildDock() {
     @media (max-width:900px){.now{display:none}}
     .sep{width:1px;align-self:stretch;margin:7px 6px;background:rgba(255,255,255,.16)}
     button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-      width:58px;height:60px;border:0;border-radius:999px;background:transparent;color:#fff;
+      width:54px;height:54px;border:0;border-radius:999px;background:transparent;color:#fff;
       font:inherit;cursor:pointer;transition:transform .15s,background .15s,color .15s,box-shadow .15s}
     button svg{width:24px;height:24px;flex:none;pointer-events:none}
-    button .lb{font-size:9.5px;font-weight:500;letter-spacing:.2px;color:rgba(255,255,255,.72);
-      white-space:nowrap;pointer-events:none}
     button:hover{background:rgba(255,255,255,.15)}
     button.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff,0 10px 28px rgba(0,0,0,.5);
       transform:translateY(-2px) scale(1.06)}
-    button.focused .lb{color:rgba(0,0,0,.66)}
-    button.play{width:66px;height:66px;background:#f4f4f6;color:#111;box-shadow:0 12px 32px rgba(0,0,0,.55)}
+    button.play{width:62px;height:62px;background:#f4f4f6;color:#111;box-shadow:0 12px 32px rgba(0,0,0,.55)}
     button.play svg{width:28px;height:28px}
-    button.play .lb{color:rgba(0,0,0,.66)}
     button.play.focused{box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(43,91,255,.65),0 14px 36px rgba(0,0,0,.55)}
-    button.wide{width:84px}
+    button.wide{width:54px}
     button.danger{color:#ff9aa4}
-    button.danger .lb{color:rgba(255,154,164,.85)}
     button.danger.focused,button.danger.armed{background:#ff5a6e;color:#fff;box-shadow:0 0 0 2px #ffb3bb}
-    button.danger.focused .lb,button.danger.armed .lb{color:rgba(255,255,255,.88)}
     .vol{display:flex;align-items:center;gap:2px}
     .vol button{width:50px}
-    input[type=range]{-webkit-appearance:none;appearance:none;width:92px;height:60px;
+    input[type=range]{-webkit-appearance:none;appearance:none;width:92px;height:54px;
       background:transparent;cursor:pointer;border-radius:999px}
     input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:99px;
       background:linear-gradient(90deg,#fff var(--fill,50%),rgba(255,255,255,.28) var(--fill,50%))}
@@ -360,18 +354,18 @@ function buildDock() {
   </style>
   <div class="bar" role="toolbar" aria-label="Controles de la aplicación">
     <div class="now"><div class="t"></div><div class="s"></div></div>
-    <button data-act="prev" aria-label="Anterior">${DOCK_ICON.prev}<span class="lb">Anterior</span></button>
-    <button data-act="play" class="play" aria-label="Pausar">${DOCK_ICON.pause}<span class="lb">Pausar</span></button>
-    <button data-act="next" aria-label="Siguiente">${DOCK_ICON.next}<span class="lb">Siguiente</span></button>
+    <button data-act="prev" aria-label="Anterior" title="Anterior">${DOCK_ICON.prev}</button>
+    <button data-act="play" class="play" aria-label="Pausar" title="Pausar">${DOCK_ICON.pause}</button>
+    <button data-act="next" aria-label="Siguiente" title="Siguiente">${DOCK_ICON.next}</button>
     <span class="sep"></span>
     <div class="vol">
-      <button data-act="mute" aria-label="Silenciar">${DOCK_ICON.vol}<span class="lb">Volumen</span></button>
+      <button data-act="mute" aria-label="Silenciar" title="Silenciar">${DOCK_ICON.vol}</button>
       <input data-act="slider" type="range" min="0" max="100" step="5" aria-label="Volumen">
       <span class="pct">—</span>
     </div>
     <span class="sep"></span>
-    <button data-act="full" class="wide" aria-label="Pantalla completa">${DOCK_ICON.full}<span class="lb">Pantalla completa</span></button>
-    <button data-act="close" class="danger" aria-label="Cerrar aplicación">${DOCK_ICON.close}<span class="lb">Cerrar</span></button>
+    <button data-act="full" class="wide" aria-label="Pantalla completa" title="Pantalla completa">${DOCK_ICON.full}</button>
+    <button data-act="close" class="danger" aria-label="Cerrar aplicación" title="Cerrar aplicación">${DOCK_ICON.close}</button>
   </div>`;
   dockRoot.querySelectorAll('button').forEach(b =>
     b.addEventListener('click', () => dockAction(b.dataset.act)));
@@ -395,12 +389,13 @@ function paintDock() {
   const m = dockMedia();
   const playing = m && !m.paused;
   const play = dockRoot.querySelector('[data-act="play"]');
-  play.innerHTML = (playing ? DOCK_ICON.pause : DOCK_ICON.play)
-    + `<span class="lb">${playing ? 'Pausar' : 'Reproducir'}</span>`;
+  play.innerHTML = playing ? DOCK_ICON.pause : DOCK_ICON.play;
   play.setAttribute('aria-label', playing ? 'Pausar' : 'Reproducir');
+  play.title = playing ? 'Pausar' : 'Reproducir';
   const mute = dockRoot.querySelector('[data-act="mute"]');
-  mute.innerHTML = (m?.muted ? DOCK_ICON.mute : DOCK_ICON.vol)
-    + `<span class="lb">${m?.muted ? 'Silencio' : 'Volumen'}</span>`;
+  mute.innerHTML = m?.muted ? DOCK_ICON.mute : DOCK_ICON.vol;
+  mute.setAttribute('aria-label', m?.muted ? 'Quitar silencio' : 'Silenciar');
+  mute.title = m?.muted ? 'Quitar silencio' : 'Silenciar';
   const slider = dockRoot.querySelector('[data-act="slider"]');
   slider.disabled = !m;
   if (m && document.activeElement !== dockHost) slider.value = String(Math.round(m.volume * 100));
@@ -415,7 +410,8 @@ function paintDock() {
   const close = dockRoot.querySelector('[data-act="close"]');
   const armed = Date.now() < closeArmedUntil;
   close.classList.toggle('armed', armed);
-  close.querySelector('.lb').textContent = armed ? '¿Cerrar?' : 'Cerrar';
+  close.setAttribute('aria-label', armed ? 'Confirmar cerrar aplicación' : 'Cerrar aplicación');
+  close.title = armed ? '¿Cerrar?' : 'Cerrar';
   dockItems().forEach((n, i) =>
     n.classList.toggle('focused', dockFocus && i === dockIdx));
 }
