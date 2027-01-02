@@ -224,6 +224,198 @@ accounts.register(ipcMain, {
   migrationUser: readUsers().users[0].id
 });
 
+// ---------- Multitarea tipo consola (botón guía) ----------
+// Superposición sobre el juego o la app sin cerrarlos, apps de Media
+// en segundo plano con la música sonando y mini reproductor. La
+// ventana de superposición va siempre encima; un juego en pantalla
+// completa exclusiva o Windows reservando el botón guía pueden
+// impedir que se vea encima: se avisa en la propia superposición.
+let mainWin = null;
+let overlayWin = null;
+let runningGame = null; // { id, title, pid, uri, startedAt }
+const mediaState = new Map(); // id -> { background, title }
+let overlayReturn = null; // { kind: 'media'|'game'|'launcher', id }
+
+function mediaAppList() {
+  return [...mediaWins.entries()]
+    .filter(([, w]) => w && !w.isDestroyed())
+    .map(([id, w]) => ({
+      id, name: MEDIA_APPS[id]?.name || id,
+      background: !!mediaState.get(id)?.background,
+      title: mediaState.get(id)?.title || w.getTitle() || '',
+      audible: (() => { try { return w.webContents.isCurrentlyAudible(); } catch { return false; } })()
+    }));
+}
+async function mediaPlayback(id) {
+  const w = mediaWins.get(id);
+  if (!w || w.isDestroyed()) return null;
+  try {
+    return await w.webContents.executeJavaScript(`(() => {
+      const m = document.querySelector('video, audio');
+      const clean = t => (t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      return {
+        title: clean(document.title),
+        hasMedia: !!m,
+        paused: m ? m.paused : null,
+        volume: m ? m.volume : null,
+        muted: m ? m.muted : null
+      };
+    })()`, true);
+  } catch { return null; }
+}
+async function multitaskState() {
+  const apps = mediaAppList();
+  for (const a of apps) a.playback = await mediaPlayback(a.id);
+  return {
+    game: runningGame ? { id: runningGame.id, title: runningGame.title, uri: !!runningGame.uri } : null,
+    apps,
+    returnTo: overlayReturn,
+    platform: process.platform
+  };
+}
+function sendMultitaskState() {
+  if (mainWin && !mainWin.isDestroyed())
+    mainWin.webContents.send('multitask:changed', {
+      game: runningGame ? { id: runningGame.id, title: runningGame.title } : null,
+      apps: mediaAppList()
+    });
+}
+function refreshGuideShortcuts() {
+  const active = !!runningGame || mediaWins.size > 0;
+  for (const accel of ['Super+G', 'Control+Alt+G']) {
+    try {
+      if (active && !globalShortcut.isRegistered(accel))
+        globalShortcut.register(accel, () => toggleOverlay());
+      else if (!active && globalShortcut.isRegistered(accel))
+        globalShortcut.unregister(accel);
+    } catch {}
+  }
+}
+function createOverlayWindow() {
+  if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
+  const display = screen.getPrimaryDisplay();
+  overlayWin = new BrowserWindow({
+    x: display.bounds.x, y: display.bounds.y,
+    width: display.bounds.width, height: display.bounds.height,
+    frame: false, transparent: true, resizable: false, movable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false,
+    backgroundColor: '#00000000', autoHideMenuBar: true, title: 'Superposición',
+    webPreferences: {
+      preload: path.join(__dirname, 'overlay-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      backgroundThrottling: false
+    }
+  });
+  overlayWin.setMenuBarVisibility(false);
+  overlayWin.setAlwaysOnTop(true, 'screen-saver');
+  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWin.loadFile('overlay.html');
+  overlayWin.on('closed', () => { overlayWin = null; });
+  return overlayWin;
+}
+async function showOverlay(returnTo) {
+  if (returnTo) overlayReturn = returnTo;
+  else if (!overlayReturn) {
+    const fg = mediaAppList().find(a => !a.background);
+    overlayReturn = fg ? { kind: 'media', id: fg.id }
+      : runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
+  }
+  const w = createOverlayWindow();
+  const display = screen.getPrimaryDisplay();
+  w.setBounds(display.bounds);
+  if (w.webContents.isLoading()) await new Promise(r => w.webContents.once('did-finish-load', r));
+  w.webContents.send('overlay:state', await multitaskState());
+  w.show();
+  w.focus();
+}
+function hideOverlay() {
+  if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+}
+function toggleOverlay(returnTo) {
+  if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
+    hideOverlay();
+    resumeReturn();
+  } else showOverlay(returnTo);
+}
+function focusLauncher() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  mainWin.show();
+  mainWin.focus();
+}
+function resumeReturn() {
+  const r = overlayReturn;
+  overlayReturn = null;
+  if (r?.kind === 'media') {
+    const w = mediaWins.get(r.id);
+    if (w && !w.isDestroyed()) {
+      mediaState.set(r.id, { ...mediaState.get(r.id), background: false });
+      w.show(); w.focus(); sendMultitaskState(); return;
+    }
+  }
+  if (r?.kind === 'game' && runningGame) {
+    // El juego sigue abierto detrás; solo se retira la superposición
+    // y el launcher no se pone encima.
+    if (mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !runningGame.uri)
+      mainWin.hide();
+    return;
+  }
+  focusLauncher();
+}
+function sendMediaToBackground(id, { focusHome = true } = {}) {
+  const w = mediaWins.get(id);
+  if (!w || w.isDestroyed()) return false;
+  mediaState.set(id, { ...mediaState.get(id), background: true, title: w.getTitle() || '' });
+  // No se cierra ni se pausa: la música sigue sonando en segundo plano.
+  w.hide();
+  sendMultitaskState();
+  refreshGuideShortcuts();
+  if (focusHome) focusLauncher();
+  return true;
+}
+async function mediaControl(id, action) {
+  const w = mediaWins.get(id);
+  if (!w || w.isDestroyed()) return { ok: false, error: 'Esa app ya no está abierta.' };
+  const script = `(() => {
+    const m = document.querySelector('video, audio');
+    const click = sel => { const n = document.querySelector(sel); if (n) { n.click(); return true; } return false; };
+    const act = ${JSON.stringify(action)};
+    if (act === 'playpause') {
+      if (click('[data-testid="control-button-playpause"], .ytp-play-button, [aria-label*="Pausar" i], [aria-label*="Pause" i], [aria-label*="Reproducir" i], [aria-label*="Play" i]')) return 'button';
+      if (m) { m.paused ? m.play().catch(() => {}) : m.pause(); return 'media'; }
+      return '';
+    }
+    if (act === 'next' || act === 'prev') {
+      const next = act === 'next';
+      const sels = next
+        ? ['[data-testid="control-button-skip-forward"]', '.ytp-next-button', '[aria-label*="Siguiente" i]', '[aria-label*="Next" i]']
+        : ['[data-testid="control-button-skip-back"]', '.ytp-prev-button', '[aria-label*="Anterior" i]', '[aria-label*="Previous" i]'];
+      for (const sel of sels) if (click(sel)) return 'button';
+      return '';
+    }
+    if (act === 'vol-up' || act === 'vol-down') {
+      if (!m) return '';
+      m.muted = false;
+      m.volume = Math.max(0, Math.min(1, m.volume + (act === 'vol-up' ? .1 : -.1)));
+      return 'media';
+    }
+    if (act === 'mute') { if (!m) return ''; m.muted = !m.muted; return 'media'; }
+    return '';
+  })()`;
+  let how = '';
+  try { how = await w.webContents.executeJavaScript(script, true); } catch {}
+  if (!how && (action === 'next' || action === 'prev' || action === 'playpause')) {
+    // Teclas multimedia del sistema como respaldo para la app.
+    const keyCode = action === 'next' ? 'MediaNextTrack' : action === 'prev' ? 'MediaPreviousTrack' : 'MediaPlayPause';
+    try {
+      w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+      how = 'key';
+    } catch {}
+  }
+  return how ? { ok: true, playback: await mediaPlayback(id) }
+    : { ok: false, error: 'Esa app no dejó controlar la reproducción desde aquí. Ábrela para hacerlo.' };
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1326, height: 764, minWidth: 960, minHeight: 540,
@@ -238,6 +430,8 @@ function createWindow() {
       nodeIntegration: false
     }
   });
+  mainWin = win;
+  win.on('closed', () => { if (mainWin === win) mainWin = null; });
   win.setMenuBarVisibility(false);
   // Los trailers de Media van incrustados desde YouTube; sin Referer el embed
   // se bloquea al cargar el launcher desde archivo local.
@@ -258,12 +452,8 @@ function createWindow() {
   // tiene el foco para que el botón guía no abra Game Bar de Windows;
   // si Windows lo reserva en algún equipo, el centro de control sigue
   // abriendo con el botón guía detectado por Gamepad API.
-  const registerGameBarBlock = () => {
-    try { if (!globalShortcut.isRegistered('Super+G')) globalShortcut.register('Super+G', () => {}); } catch {}
-  };
-  win.on('focus', registerGameBarBlock);
-  win.on('blur', () => { try { globalShortcut.unregister('Super+G'); } catch {} });
-  win.on('closed', () => { try { globalShortcut.unregister('Super+G'); } catch {} });
+  // Con juego o app de Media abierta, Win+G / Ctrl+Alt+G abren la
+  // superposición en vez de Game Bar (refreshGuideShortcuts).
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
@@ -622,7 +812,9 @@ ipcMain.handle('game:launch', async (e, id, ownerKey) => {
   if (uri) {
     if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(uri)) return { ok: false, error: 'Enlace no permitido.' };
     await shell.openExternal(uri); markPlayed(id);
-    return { ok: true, notice: session.notice || '' };
+    runningGame = { id, title: g.title, uri: true, startedAt: Date.now() };
+    sendMultitaskState(); refreshGuideShortcuts();
+    return { ok: true, notice: session.notice || '', backgroundApps: mediaAppList().filter(a => a.background) };
   }
   if (!g.exe) return { ok: false, error: 'Agrega "exe" o "uri" a este juego en games.json.' };
   if (!fs.existsSync(g.exe)) return { ok: false, error: 'No se encontró: ' + g.exe };
@@ -632,9 +824,16 @@ ipcMain.handle('game:launch', async (e, id, ownerKey) => {
     child.once('error', err => resolve({ ok: false, error: err.message }));
     child.once('spawn', () => {
       markPlayed(id);
-      resolve({ ok: true, notice: session.notice || '' });
-      // Al salir del juego se regresa al launcher con el mismo usuario.
-      child.once('exit', () => { if (win && !win.isDestroyed()) { win.show(); win.focus(); } });
+      runningGame = { id, title: g.title, pid: child.pid, startedAt: Date.now() };
+      sendMultitaskState(); refreshGuideShortcuts();
+      resolve({ ok: true, notice: session.notice || '', backgroundApps: mediaAppList().filter(a => a.background) });
+      // Al salir del juego se regresa al launcher con el mismo usuario;
+      // la música en segundo plano sigue sonando.
+      child.once('exit', () => {
+        if (runningGame?.pid === child.pid) runningGame = null;
+        sendMultitaskState(); refreshGuideShortcuts();
+        if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+      });
       child.unref();
     });
   });
@@ -738,8 +937,9 @@ function openMediaAppWindow(parent, id) {
   const wasFullscreen = !!(parent && parent.isFullScreen());
   const existing = mediaWins.get(id);
   if (existing && !existing.isDestroyed()) {
+    mediaState.set(id, { ...mediaState.get(id), background: false });
     if (wasFullscreen && !existing.isFullScreen()) existing.setFullScreen(true);
-    existing.show(); existing.focus(); return;
+    existing.show(); existing.focus(); sendMultitaskState(); return;
   }
   const w = new BrowserWindow({
     parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: appDef.name,
@@ -747,10 +947,14 @@ function openMediaAppWindow(parent, id) {
     webPreferences: {
       partition: 'persist:' + (appDef.partition || 'media-' + id) + '-' + activeUser().id,
       preload: path.join(__dirname, 'media-preload.js'),
-      contextIsolation: true, nodeIntegration: false, sandbox: true
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      // En segundo plano la música no se pausa ni se congela.
+      backgroundThrottling: false
     }
   });
   mediaWins.set(id, w);
+  mediaState.set(id, { background: false, title: appDef.name });
+  sendMultitaskState(); refreshGuideShortcuts();
   if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
   w.setMenuBarVisibility(false);
   if (appDef.ua) w.webContents.setUserAgent(appDef.ua);
@@ -785,13 +989,24 @@ function openMediaAppWindow(parent, id) {
   w.webContents.on('did-finish-load', cleanYouTubeText);
   w.on('closed', () => {
     if (mediaWins.get(id) === w) mediaWins.delete(id);
-    restoreParent(parent, wasFullscreen);
+    mediaState.delete(id);
+    sendMultitaskState(); refreshGuideShortcuts();
+    // Si se cerró desde la superposición, el foco ya lo decide ella.
+    if (!overlayWin?.isVisible()) restoreParent(parent, wasFullscreen);
   });
 }
 // Teclas del mando que manda media-preload.js, inyectadas en la app.
 ipcMain.on('media:gamepad', (e, action) => {
   const w = [...mediaWins.values()].find(win => !win.isDestroyed() && win.webContents === e.sender);
   if (!w) return;
+  const id = [...mediaWins.entries()].find(([, win]) => win === w)?.[0];
+  if (action === 'guide') { showOverlay({ kind: 'media', id }); return; }
+  if (action === 'background') {
+    // Mantener B: la app sigue en segundo plano (música sonando) y
+    // se vuelve al launcher. Cerrar de verdad es desde la superposición.
+    if (id) sendMediaToBackground(id);
+    return;
+  }
   if (action === 'close') { w.close(); return; }
   const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape', PageUp: 'PageUp', PageDown: 'PageDown', Tab: 'Tab', Space: 'Space' }[action];
   if (!keyCode) return;
@@ -869,6 +1084,53 @@ ipcMain.handle('media:open-file', async (_e, filePath) => {
   if (!allowed || !fs.existsSync(target)) return { ok: false, error: 'Archivo no permitido o no encontrado.' };
   const err = await shell.openPath(target);
   return err ? { ok: false, error: err } : { ok: true };
+});
+
+// ---------- Multitarea: superposición, segundo plano, mini reproductor ----------
+ipcMain.handle('multitask:state', () => multitaskState());
+ipcMain.handle('multitask:show-overlay', (_e, returnTo) => { showOverlay(returnTo); return { ok: true }; });
+ipcMain.handle('overlay:action', async (_e, action, id) => {
+  switch (action) {
+    case 'resume':
+      hideOverlay(); resumeReturn(); return { ok: true };
+    case 'home':
+      overlayReturn = null; hideOverlay(); focusLauncher();
+      if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('multitask:navigate', 'home');
+      return { ok: true };
+    case 'media-home':
+      overlayReturn = null; hideOverlay(); focusLauncher();
+      if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('multitask:navigate', 'media');
+      return { ok: true };
+    case 'open-media': {
+      if (!MEDIA_APPS[id]) return { ok: false, error: 'App de media no válida.' };
+      overlayReturn = null; hideOverlay();
+      openMediaAppWindow(mainWin, id);
+      return { ok: true };
+    }
+    case 'background-media':
+      // Sigue sonando detrás; la superposición se queda para seguir
+      // usando el mini reproductor o volver al juego.
+      if (!sendMediaToBackground(id, { focusHome: false }))
+        return { ok: false, error: 'Esa app ya no está abierta.' };
+      if (overlayReturn?.kind === 'media' && overlayReturn.id === id)
+        overlayReturn = runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
+      return { ok: true, state: await multitaskState() };
+    case 'close-media': {
+      const w = mediaWins.get(id);
+      if (!w || w.isDestroyed()) return { ok: false, error: 'Esa app ya no está abierta.' };
+      w.close();
+      return { ok: true, state: await multitaskState() };
+    }
+    case 'playpause': case 'next': case 'prev':
+    case 'vol-up': case 'vol-down': case 'mute': {
+      const r = await mediaControl(id, action);
+      return { ...r, state: await multitaskState() };
+    }
+    case 'refresh':
+      return { ok: true, state: await multitaskState() };
+    default:
+      return { ok: false, error: 'Acción no válida.' };
+  }
 });
 
 // ---------- Ajustes del sistema operativo (shell) ----------
@@ -1009,4 +1271,5 @@ ipcMain.handle('os:action', async (e, action) => {
 });
 
 app.whenReady().then(createWindow);
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} });
 app.on('window-all-closed', () => app.quit());

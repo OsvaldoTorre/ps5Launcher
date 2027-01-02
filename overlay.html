@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Superposición</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent;
+    font-family:system-ui,"Segoe UI",sans-serif;color:#fff;cursor:none}
+  body.controller-off{cursor:default}
+  #scrim{position:fixed;inset:0;background:linear-gradient(180deg,rgba(3,5,10,.18),rgba(3,5,10,.72) 62%,rgba(3,5,10,.94));
+    backdrop-filter:blur(7px);animation:in .3s both cubic-bezier(.2,.8,.2,1)}
+  @keyframes in{from{opacity:0}to{opacity:1}}
+  #dock{position:absolute;left:0;right:0;bottom:0;padding:26px 52px 22px;
+    animation:rise .38s both cubic-bezier(.2,.8,.2,1)}
+  @keyframes rise{from{transform:translateY(46px);opacity:0}to{transform:none;opacity:1}}
+  @media (prefers-reduced-motion:reduce){#scrim,#dock{animation:none}}
+  #now{font-size:15px;font-weight:300;color:rgba(255,255,255,.78);margin-bottom:14px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #now b{font-weight:600;color:#fff}
+  #cards{display:flex;gap:14px;align-items:stretch}
+  .card{position:relative;flex:1;min-width:0;border:0;border-radius:16px;padding:18px 20px;text-align:left;
+    background:rgba(18,21,30,.9);color:#fff;font:inherit;cursor:pointer;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 14px 34px rgba(0,0,0,.5);
+    transition:transform .18s,background .18s,box-shadow .18s}
+  .card .kicker{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:rgba(255,255,255,.66)}
+  .card .title{margin-top:7px;font-size:21px;font-weight:500;line-height:1.15;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .sub{margin-top:6px;font-size:13px;font-weight:300;color:rgba(255,255,255,.74);line-height:1.4}
+  .card.focused{transform:translateY(-4px) scale(1.03);background:rgba(38,42,56,.97);
+    box-shadow:0 0 0 2px #fff,0 16px 40px rgba(0,0,0,.55)}
+  .card .badge{display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;
+    background:rgba(29,185,84,.22);color:#7be495;font-size:12px;font-weight:600;letter-spacing:.4px}
+  .card .badge.paused{background:rgba(255,255,255,.14);color:rgba(255,255,255,.8)}
+  /* Mini reproductor */
+  .player{flex:1.35}
+  .player .track{margin-top:7px;font-size:17px;font-weight:500;line-height:1.25;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .controls{display:flex;gap:10px;margin-top:14px;align-items:center}
+  .ctl{width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.22);
+    background:rgba(255,255,255,.08);color:#fff;font-size:17px;display:grid;place-items:center;cursor:pointer;
+    transition:transform .15s,background .15s,box-shadow .15s}
+  .ctl.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff;transform:scale(1.08)}
+  .ctl.danger{color:#ff9aa4}
+  .ctl.danger.focused{background:#ff5a6e;color:#fff;box-shadow:0 0 0 2px #ffb3bb}
+  .vol{font-size:13px;font-weight:300;color:rgba(255,255,255,.75);margin-left:4px;min-width:44px}
+  #bar{display:flex;justify-content:center;gap:10px;margin-top:20px}
+  .icon{display:flex;flex-direction:column;align-items:center;gap:6px;width:92px;padding:10px 0 8px;
+    border:0;border-radius:14px;background:transparent;color:#fff;font:inherit;cursor:pointer;
+    transition:transform .18s,background .18s,box-shadow .18s}
+  .icon .glyph{font-size:25px;line-height:1}
+  .icon .label{font-size:12px;font-weight:300;color:rgba(255,255,255,.8)}
+  .icon.focused{background:rgba(255,255,255,.2);transform:translateY(-3px) scale(1.06);
+    box-shadow:0 0 0 2px #fff,0 12px 30px rgba(0,0,0,.5)}
+  #hint{margin-top:12px;text-align:center;font-size:12.5px;font-weight:300;color:rgba(255,255,255,.55)}
+  #toast{position:absolute;left:50%;bottom:calc(100% + 18px);transform:translateX(-50%) translateY(8px);
+    background:rgba(16,19,28,.96);padding:11px 20px;border-radius:999px;font-size:14.5px;font-weight:300;
+    box-shadow:0 16px 44px rgba(0,0,0,.55),inset 0 0 0 1px rgba(255,255,255,.1);
+    opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;white-space:nowrap;max-width:92vw;
+    overflow:hidden;text-overflow:ellipsis}
+  #toast.show{opacity:1;transform:translateX(-50%)}
+  /* Confirmación de cierre */
+  #confirm{position:fixed;inset:0;display:grid;place-items:center;background:rgba(3,5,10,.55)}
+  #confirm[hidden]{display:none}
+  .confirm-box{width:min(520px,90vw);border-radius:20px;padding:30px 32px;background:rgba(16,19,28,.97);
+    box-shadow:0 28px 80px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.1)}
+  .confirm-box h2{font-size:24px;font-weight:500}
+  .confirm-box p{margin-top:10px;font-size:15.5px;font-weight:300;line-height:1.5;color:rgba(255,255,255,.8)}
+  .confirm-actions{display:flex;gap:12px;margin-top:24px}
+  .confirm-actions button{flex:1;padding:13px;border-radius:999px;border:0;font:inherit;font-size:16px;
+    background:rgba(255,255,255,.13);color:#fff;cursor:pointer}
+  .confirm-actions button.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff}
+  .confirm-actions button.danger.focused{background:#ff5a6e;color:#fff;box-shadow:0 0 0 2px #ffb3bb}
+</style>
+</head>
+<body>
+<div id="scrim">
+  <div id="dock">
+    <div id="toast" role="status"></div>
+    <div id="now"></div>
+    <div id="cards"></div>
+    <nav id="bar" aria-label="Accesos rápidos"></nav>
+    <div id="hint">Botón guía o B para volver · La música sigue en segundo plano mientras juegas</div>
+  </div>
+</div>
+<div id="confirm" hidden>
+  <div class="confirm-box">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="confirm-actions">
+      <button id="confirm-cancel">Cancelar</button>
+      <button id="confirm-ok" class="danger">Cerrar app</button>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  let state = { game: null, apps: [], returnTo: null };
+  let focusables = [], focusIdx = 0;
+  let confirmApp = null, confirmIdx = 0;
+  let toastTimer = null;
+
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+  }
+  function paintFocus() {
+    focusables.forEach((n, i) => n.classList.toggle('focused', i === focusIdx));
+  }
+  function setFocusables(list, keep) {
+    const prev = focusables[focusIdx]?.dataset?.key;
+    focusables = list.filter(Boolean);
+    focusIdx = keep && prev
+      ? Math.max(0, focusables.findIndex(n => n.dataset.key === prev))
+      : Math.min(focusIdx, Math.max(0, focusables.length - 1));
+    paintFocus();
+  }
+  async function act(action, id) {
+    const r = await window.overlayApi.action(action, id).catch(() => null);
+    if (!r) return;
+    if (!r.ok && r.error) toast(r.error);
+    if (r.state) render(r.state, true);
+    else if (action === 'background-media' || action === 'close-media')
+      render(await window.overlayApi.getState(), true);
+  }
+  function confirmClose(app) {
+    confirmApp = app;
+    confirmIdx = 0;
+    $('#confirm-title').textContent = '¿Cerrar ' + app.name + '?';
+    $('#confirm-text').textContent =
+      'Se cerrará la app y dejará de sonar. Tu sesión queda guardada para la próxima vez.';
+    $('#confirm').hidden = false;
+    paintConfirm();
+  }
+  function paintConfirm() {
+    $('#confirm-cancel').classList.toggle('focused', confirmIdx === 0);
+    $('#confirm-ok').classList.toggle('focused', confirmIdx === 1);
+  }
+  function closeConfirm() {
+    confirmApp = null;
+    $('#confirm').hidden = true;
+    paintFocus();
+  }
+  $('#confirm-cancel').addEventListener('click', closeConfirm);
+  $('#confirm-ok').addEventListener('click', async () => {
+    const app = confirmApp;
+    closeConfirm();
+    if (app) await act('close-media', app.id);
+  });
+
+  function render(next, keepFocus) {
+    state = next || state;
+    const apps = state.apps || [];
+    const fg = apps.find(a => !a.background);
+    const bg = apps.filter(a => a.background);
+    const now = $('#now');
+    now.replaceChildren();
+    if (state.game) {
+      now.append(document.createTextNode('Jugando a '), Object.assign(el('b'), { textContent: state.game.title }));
+      if (bg.length) now.append(document.createTextNode(' · ' + bg.map(a => a.name).join(', ') + ' en segundo plano'));
+    } else if (fg) {
+      now.append(document.createTextNode('En '), Object.assign(el('b'), { textContent: fg.name }));
+      if (bg.length) now.append(document.createTextNode(' · ' + bg.map(a => a.name).join(', ') + ' en segundo plano'));
+    } else if (bg.length) {
+      now.append(document.createTextNode(bg.map(a => a.name).join(', ') + ' en segundo plano'));
+    } else {
+      now.textContent = 'Superposición del launcher';
+    }
+
+    const cards = $('#cards');
+    cards.replaceChildren();
+    const focus = [];
+
+    // Volver a lo que estabas (juego o app) sin cerrarlo.
+    const resume = el('button', 'card');
+    resume.dataset.key = 'resume';
+    const resumeTitle = state.game && state.returnTo?.kind !== 'media'
+      ? 'Volver a ' + state.game.title
+      : fg ? 'Volver a ' + fg.name : 'Volver al launcher';
+    resume.append(el('div', 'kicker', 'Continuar'),
+      el('div', 'title', resumeTitle),
+      el('div', 'sub', state.game
+        ? 'El juego sigue abierto detrás; nada se cierra.'
+        : 'Sigue donde ibas, sin cerrar nada.'));
+    resume.addEventListener('click', () => act('resume'));
+    cards.append(resume);
+    focus.push(resume);
+
+    // Mini reproductor por cada app abierta (segundo plano primero).
+    [...bg, ...(fg ? [fg] : [])].forEach(app => {
+      const card = el('div', 'card player');
+      const playing = app.playback?.hasMedia && app.playback.paused === false;
+      const paused = app.playback?.hasMedia && app.playback.paused === true;
+      card.append(el('div', 'kicker', app.name + (app.background ? ' · segundo plano' : '')));
+      card.append(el('div', 'track',
+        app.playback?.title || app.title || app.name));
+      const badge = el('span', 'badge' + (playing ? '' : ' paused'),
+        playing ? '♪ Sonando' : paused ? 'En pausa' : app.audible ? '♪ Sonando' : 'Abierta');
+      card.append(badge);
+      const controls = el('div', 'controls');
+      const mk = (glyph, label, fn, danger) => {
+        const b = el('button', 'ctl' + (danger ? ' danger' : ''), glyph);
+        b.dataset.key = app.id + ':' + label;
+        b.setAttribute('aria-label', label + ' en ' + app.name);
+        b.title = label;
+        b.addEventListener('click', fn);
+        controls.append(b);
+        focus.push(b);
+        return b;
+      };
+      mk('⏮', 'Anterior', () => act('prev', app.id));
+      mk(playing ? '⏸' : '▶', playing ? 'Pausar' : 'Reproducir', () => act('playpause', app.id));
+      mk('⏭', 'Siguiente', () => act('next', app.id));
+      mk('−', 'Bajar volumen', () => act('vol-down', app.id));
+      mk('+', 'Subir volumen', () => act('vol-up', app.id));
+      if (app.playback?.volume != null)
+        controls.append(el('span', 'vol',
+          app.playback.muted ? 'Silencio' : Math.round(app.playback.volume * 100) + '%'));
+      mk('⤢', app.background ? 'Abrir app' : 'A segundo plano', () =>
+        app.background ? act('open-media', app.id) : act('background-media', app.id));
+      mk('✕', 'Cerrar app', () => confirmClose(app), true);
+      card.append(controls);
+      cards.append(card);
+    });
+
+    if (!apps.length) {
+      const card = el('button', 'card');
+      card.dataset.key = 'music';
+      card.append(el('div', 'kicker', 'Música en segundo plano'),
+        el('div', 'title', 'Pon música y juega'),
+        el('div', 'sub', 'Abre YouTube o Spotify, mantén ○ para dejarla sonando detrás y entra a tu juego.'));
+      card.addEventListener('click', () => act('media-home'));
+      cards.append(card);
+      focus.push(card);
+    }
+
+    const bar = $('#bar');
+    bar.replaceChildren();
+    const icons = [
+      ['⌂', 'Inicio', () => act('home')],
+      ['▶', 'Media', () => act('media-home')],
+      ['♫', 'Spotify', () => act('open-media', 'spotify')],
+      ['▶', 'YouTube', () => act('open-media', 'youtube')],
+      ['↩', 'Volver', () => act('resume')]
+    ];
+    icons.forEach(([glyph, label, fn]) => {
+      const b = el('button', 'icon');
+      b.dataset.key = 'bar:' + label;
+      b.append(el('span', 'glyph', glyph), el('span', 'label', label));
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', fn);
+      bar.append(b);
+      focus.push(b);
+    });
+
+    $('#hint').textContent = state.platform === 'win32'
+      ? 'Botón guía o B para volver · Si el juego va en pantalla completa exclusiva o Windows reserva el botón guía, usa modo ventana sin bordes o Ctrl+Alt+G'
+      : 'Botón guía o B para volver · La música sigue en segundo plano mientras juegas';
+    setFocusables(focus, keepFocus);
+  }
+
+  function move(dx, dy) {
+    if (confirmApp) {
+      if (dx) { confirmIdx = confirmIdx === 0 ? 1 : 0; paintConfirm(); }
+      return;
+    }
+    if (!focusables.length) return;
+    const cur = focusables[focusIdx].getBoundingClientRect();
+    const cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2;
+    let best = focusIdx, bestScore = Infinity;
+    focusables.forEach((n, i) => {
+      if (i === focusIdx) return;
+      const r = n.getBoundingClientRect();
+      const vx = r.left + r.width / 2 - cx, vy = r.top + r.height / 2 - cy;
+      const primary = dx ? vx * dx : vy * dy;
+      if (primary <= 2) return;
+      const score = primary + (dx ? Math.abs(vy) : Math.abs(vx)) * 2.3;
+      if (score < bestScore) { bestScore = score; best = i; }
+    });
+    focusIdx = best;
+    paintFocus();
+  }
+  function accept() {
+    if (confirmApp) {
+      (confirmIdx === 0 ? $('#confirm-cancel') : $('#confirm-ok')).click();
+      return;
+    }
+    focusables[focusIdx]?.click();
+  }
+  function back() {
+    if (confirmApp) { closeConfirm(); return; }
+    act('resume');
+  }
+
+  addEventListener('keydown', e => {
+    const k = e.key;
+    if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter', ' '].includes(k)) e.preventDefault();
+    if (k === 'ArrowRight') move(1, 0);
+    else if (k === 'ArrowLeft') move(-1, 0);
+    else if (k === 'ArrowDown') move(0, 1);
+    else if (k === 'ArrowUp') move(0, -1);
+    else if (k === 'Enter' || k === ' ') accept();
+    else if (k === 'Escape' || k === 'Home' || k === 'F1') back();
+  });
+  addEventListener('mousemove', () => document.body.classList.add('controller-off'));
+
+  // Mando: cruceta/stick, A aceptar, B/guía volver.
+  const held = {};
+  function pulse(key, down, fn, repeat = true) {
+    const now = performance.now();
+    if (down && !held[key]) { held[key] = { since: now, last: now }; fn(); }
+    else if (down && repeat && now - held[key].since > 420 && now - held[key].last > 130) {
+      held[key].last = now; fn();
+    } else if (!down) delete held[key];
+  }
+  (function poll() {
+    const pad = [...(navigator.getGamepads?.() || [])].find(p => p && p.connected);
+    if (pad) {
+      const b = i => !!pad.buttons[i]?.pressed;
+      const axis = i => Number.isFinite(pad.axes?.[i]) ? pad.axes[i] : 0;
+      if (pad.buttons.some(x => x.pressed)) document.body.classList.remove('controller-off');
+      pulse('l', b(14) || axis(0) < -.5, () => move(-1, 0));
+      pulse('r', b(15) || axis(0) > .5, () => move(1, 0));
+      pulse('u', b(12) || axis(1) < -.5, () => move(0, -1));
+      pulse('d', b(13) || axis(1) > .5, () => move(0, 1));
+      pulse('a', b(0), accept, false);
+      pulse('b', b(1), back, false);
+      pulse('guide', b(16), back, false);
+    }
+    requestAnimationFrame(poll);
+  })();
+
+  window.overlayApi.onState(s => render(s, false));
+  window.overlayApi.getState().then(s => render(s, false)).catch(() => render(state, false));
+  // Refresca el mini reproductor mientras la superposición está abierta.
+  setInterval(async () => {
+    if (document.hidden || confirmApp) return;
+    render(await window.overlayApi.getState(), true);
+  }, 2500);
+})();
+</script>
+</body>
+</html>

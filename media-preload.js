@@ -1,7 +1,9 @@
 // Puente de mando para apps de media de TV/consola.
 // Cruceta/stick izquierdo: foco espacial. Stick derecho: cursor virtual
-// tipo consola. A acepta/clic, B atrás, mantener B vuelve al launcher,
-// LB/RB desplaza páginas, Y busca/escribe, X reproduce o pausa.
+// tipo consola. A acepta/clic, B atrás, mantener B deja la app en
+// segundo plano (la música sigue) y vuelve al launcher, botón guía
+// abre la superposición multitarea, LB/RB desplaza páginas,
+// Y busca/escribe, X reproduce o pausa.
 const { ipcRenderer } = require('electron');
 
 const isYouTubeTv = /(^|\.)youtube\.com$/.test(location.hostname)
@@ -243,6 +245,7 @@ function poll() {
     pulse('Down', b(13) || axis(1) > .5, () => directionAction('Down'));
     pulse('lb', b(4), () => { if (!osk) { window.scrollBy({ top: -innerHeight * .8 }); send('PageUp'); } }, false);
     pulse('rb', b(5), () => { if (!osk) { window.scrollBy({ top: innerHeight * .8 }); send('PageDown'); } }, false);
+    pulse('guide', b(16), () => send('guide'), false);
     pulse('y', b(3), () => { if (osk) pressOsk('⌫'); else focusSearch(); }, false);
     pulse('x', b(2), () => {
       if (osk) pressOsk('Espacio');
@@ -258,7 +261,9 @@ function poll() {
     const back = b(1);
     if (back && !backSince) { backSince = now; backClosed = false; }
     if (back && backSince && now - backSince > 900 && !backClosed) {
-      backClosed = true; send('close');
+      // No se cierra: queda en segundo plano sonando mientras juegas.
+      // Cerrar de verdad es desde la superposición, con confirmación.
+      backClosed = true; send('background');
     }
     if (!back && backSince) {
       if (!backClosed) {
@@ -310,7 +315,7 @@ window.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => { if (!focusables().includes(document.activeElement)) focusElm(focusables()[0]); }, 1000);
   }
   const hint = document.createElement('div');
-  hint.textContent = 'Stick derecho: cursor · ○ atrás · Mantén ○ 1 s para salir · Y buscar';
+  hint.textContent = 'Stick derecho: cursor · ○ atrás · Mantén ○: segundo plano · Guía: superposición · Y buscar';
   hint.style.cssText = 'position:fixed;left:28px;bottom:24px;z-index:2147483645;'
     + 'background:rgba(10,12,20,.58);backdrop-filter:blur(12px);color:#fff;'
     + 'font:500 14px system-ui,sans-serif;padding:9px 16px;border-radius:999px;'

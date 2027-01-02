@@ -641,6 +641,9 @@
     const r = await window.api.launch(g.id, owner?.accountKey);
     if (!r.ok && r.needsOwnerChoice) chooseOwner(g, r.owners);
     else if (!r.ok) toast(r.error, 7000);
+    else if (r.backgroundApps?.length)
+      toast('♪ ' + r.backgroundApps.map(a => a.name).join(', ') +
+        ' sigue en segundo plano. Botón guía para la superposición.', 5000);
     else if (r.notice) toast(r.notice, 6000);
   }
   function activate() {
@@ -2953,7 +2956,7 @@
       pulse('r', b(15) || axis(0) > .5, () => nav(1, 0));
       pulse('u', b(12) || axis(1) < -.5, () => nav(0, -1));
       pulse('d', b(13) || axis(1) > .5, () => nav(0, 1));
-      pulse('guide', b(16), () => openControlCenter(), false);
+      pulse('guide', b(16), () => window.api.showOverlay({ kind: 'launcher' }), false);
       pulse('a', b(0), ok, false);
       // B: toque para volver dentro de la navegación; mantener para
       // salir de una sección y no regresar por accidente.
@@ -2993,6 +2996,20 @@
   });
   addEventListener('gamepaddisconnected', () => {
     Object.keys(held).forEach(key => { held[key] = null; });
+  });
+
+  // Superposición multitarea: volver a Inicio/Media desde el botón guía,
+  // y aviso cuando una app queda sonando en segundo plano.
+  window.api.onMultitaskNavigate(where => {
+    closeOverlay();
+    if (where === 'media') setTab('media');
+    else { setTab('games'); zone = 'row'; render(); }
+  });
+  window.api.onMultitaskChanged(state => {
+    const bg = (state.apps || []).filter(a => a.background);
+    if (bg.length && !state.game)
+      toast('♪ ' + bg.map(a => a.name).join(', ') +
+        ' en segundo plano. Entra a un juego y la música sigue; botón guía para controlarla.', 4500);
   });
 
   // Reloj en formato de 12 horas.

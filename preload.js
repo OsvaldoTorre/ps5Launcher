@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('api', {
   mediaFolderCounts: () => ipcRenderer.invoke('media:folder-counts'),
   listMediaFolder: id => ipcRenderer.invoke('media:list-folder', id),
   openLocalFile: path => ipcRenderer.invoke('media:open-file', path),
+  multitaskState: () => ipcRenderer.invoke('multitask:state'),
+  showOverlay: returnTo => ipcRenderer.invoke('multitask:show-overlay', returnTo),
+  onMultitaskChanged: fn => ipcRenderer.on('multitask:changed', (_e, state) => fn(state)),
+  onMultitaskNavigate: fn => ipcRenderer.on('multitask:navigate', (_e, where) => fn(where)),
   osInfo: () => ipcRenderer.invoke('os:info'),
   osAction: action => ipcRenderer.invoke('os:action', action)
 });
