@@ -424,22 +424,59 @@ function sendMediaToBackground(id, { focusHome = true } = {}) {
 async function mediaControl(id, action) {
   const w = mediaWins.get(id);
   if (!w || w.isDestroyed()) return { ok: false, error: 'Esa app ya no está abierta.' };
+  // OJO: nada de selectores combinados con comas para reproducir: el
+  // navegador devuelve el primero en el documento, que en Spotify es el
+  // botón «Play» de una tarjeta cualquiera, no el del reproductor, y
+  // pausar/siguiente no hacía nada. Se prueba selector por selector, en
+  // orden de confianza, con etiquetas exactas.
   const script = `(() => {
     const m = document.querySelector('video, audio');
-    const click = sel => { const n = document.querySelector(sel); if (n) { n.click(); return true; } return false; };
     const act = ${JSON.stringify(action)};
+    const fire = n => {
+      const r = n.getBoundingClientRect();
+      const opts = { bubbles: true, cancelable: true, button: 0,
+        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      n.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      n.dispatchEvent(new MouseEvent('mousedown', opts));
+      n.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+      n.dispatchEvent(new MouseEvent('mouseup', opts));
+      n.click();
+    };
+    const trySels = sels => {
+      for (const sel of sels) {
+        const n = document.querySelector(sel);
+        if (n && !n.disabled && n.getAttribute('aria-disabled') !== 'true') { fire(n); return sel; }
+      }
+      return '';
+    };
     if (act === 'playpause') {
-      if (click('[data-testid="control-button-playpause"], .ytp-play-button, [aria-label*="Pausar" i], [aria-label*="Pause" i], [aria-label*="Reproducir" i], [aria-label*="Play" i]')) return 'button';
+      const hit = trySels([
+        '[data-testid="control-button-playpause"]',
+        '.ytp-play-button',
+        '[data-testid="now-playing-bar"] button[aria-label="Pause" i]',
+        '[data-testid="now-playing-bar"] button[aria-label="Pausar" i]',
+        '[data-testid="now-playing-bar"] button[aria-label="Play" i]',
+        '[data-testid="now-playing-bar"] button[aria-label="Reproducir" i]',
+        'footer button[aria-label="Pause" i]', 'footer button[aria-label="Pausar" i]',
+        'footer button[aria-label="Play" i]', 'footer button[aria-label="Reproducir" i]',
+        'button[aria-label="Pause" i]', 'button[aria-label="Pausar" i]',
+        'button[aria-label="Play" i]', 'button[aria-label="Reproducir" i]'
+      ]);
+      if (hit) return 'button:' + hit;
       if (m) { m.paused ? m.play().catch(() => {}) : m.pause(); return 'media'; }
       return '';
     }
     if (act === 'next' || act === 'prev') {
-      const next = act === 'next';
-      const sels = next
-        ? ['[data-testid="control-button-skip-forward"]', '.ytp-next-button', '[aria-label*="Siguiente" i]', '[aria-label*="Next" i]']
-        : ['[data-testid="control-button-skip-back"]', '.ytp-prev-button', '[aria-label*="Anterior" i]', '[aria-label*="Previous" i]'];
-      for (const sel of sels) if (click(sel)) return 'button';
-      return '';
+      const sels = act === 'next'
+        ? ['[data-testid="control-button-skip-forward"]', '.ytp-next-button',
+           'button[aria-label="Next" i]', 'button[aria-label="Siguiente" i]',
+           'button[aria-label="Next track" i]', 'button[aria-label="Siguiente canción" i]',
+           'button[aria-label*="Next episode" i]', 'button[aria-label*="Siguiente episodio" i]']
+        : ['[data-testid="control-button-skip-back"]', '.ytp-prev-button',
+           'button[aria-label="Previous" i]', 'button[aria-label="Anterior" i]',
+           'button[aria-label="Previous track" i]', 'button[aria-label="Canción anterior" i]'];
+      const hit = trySels(sels);
+      return hit ? 'button:' + hit : '';
     }
     if (act === 'vol-up' || act === 'vol-down') {
       if (!m) return '';
@@ -450,16 +487,42 @@ async function mediaControl(id, action) {
     if (act === 'mute') { if (!m) return ''; m.muted = !m.muted; return 'media'; }
     return '';
   })()`;
+  const before = await mediaPlayback(id);
   let how = '';
   try { how = await w.webContents.executeJavaScript(script, true); } catch {}
-  if (!how && (action === 'next' || action === 'prev' || action === 'playpause')) {
-    // Teclas multimedia del sistema como respaldo para la app.
-    const keyCode = action === 'next' ? 'MediaNextTrack' : action === 'prev' ? 'MediaPreviousTrack' : 'MediaPlayPause';
-    try {
-      w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
-      w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
-      how = 'key';
-    } catch {}
+  const trusted = /control-button-|\.ytp-/.test(how);
+  if (action === 'playpause' || action === 'next' || action === 'prev') {
+    // Verificar que de verdad pasó algo; si el botón era de una tarjeta
+    // o la app lo ignoró, respaldo por teclado. Los botones oficiales
+    // (Spotify/YouTube) no se reintentan: un segundo toque saltaría dos
+    // canciones o volvería a pausar.
+    await new Promise(r => setTimeout(r, trusted ? 250 : 650));
+    const after = await mediaPlayback(id);
+    const changed = action === 'playpause'
+      ? before?.paused != null && after?.paused != null && before.paused !== after.paused
+      : (before?.title || '') !== (after?.title || '');
+    if (!changed && !trusted) {
+      const isYouTube = id === 'youtube';
+      try {
+        if (isYouTube && action !== 'playpause') {
+          // YouTube TV no trae .ytp-next-button: Shift+N / Shift+P.
+          const keyCode = action === 'next' ? 'N' : 'P';
+          w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['shift'] });
+          w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: ['shift'] });
+        } else if (action === 'playpause' && before?.hasMedia) {
+          await w.webContents.executeJavaScript(
+            `(() => { const m = document.querySelector('video, audio');
+               if (m) m.paused ? m.play().catch(() => {}) : m.pause(); })()`, true);
+        } else {
+          const keyCode = action === 'next' ? 'MediaNextTrack'
+            : action === 'prev' ? 'MediaPreviousTrack' : 'MediaPlayPause';
+          w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+          w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+        }
+        how = how || 'key';
+        await new Promise(r => setTimeout(r, 350));
+      } catch {}
+    }
   }
   return how ? { ok: true, playback: await mediaPlayback(id) }
     : { ok: false, error: 'Esa app no dejó controlar la reproducción desde aquí. Ábrela para hacerlo.' };
@@ -1081,6 +1144,13 @@ ipcMain.on('media:gamepad', (e, action) => {
     return;
   }
   if (action === 'close') { w.close(); return; }
+  if (action === 'next-track' || action === 'prev-track') {
+    // YouTube TV: siguiente/anterior video es Shift+N / Shift+P.
+    const keyCode = action === 'next-track' ? 'N' : 'P';
+    w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['shift'] });
+    w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: ['shift'] });
+    return;
+  }
   const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape', PageUp: 'PageUp', PageDown: 'PageDown', Tab: 'Tab', Space: 'Space' }[action];
   if (!keyCode) return;
   w.webContents.sendInputEvent({ type: 'keyDown', keyCode });

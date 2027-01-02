@@ -244,9 +244,12 @@
         playing ? '♪ Sonando' : paused ? 'En pausa' : app.audible ? '♪ Sonando' : 'Abierta');
       card.append(badge);
       const controls = el('div', 'controls');
-      const mk = (glyph, label, fn, danger) => {
+      const mk = (glyph, label, fn, danger, key) => {
         const b = el('button', 'ctl' + (danger ? ' danger' : ''), glyph);
-        b.dataset.key = app.id + ':' + label;
+        // Clave estable por acción: si la clave llevara la etiqueta,
+        // al pasar de Pausar a Reproducir el foco saltaría a Continuar
+        // y el siguiente A ya no pausaría.
+        b.dataset.key = app.id + ':' + (key || label);
         b.setAttribute('aria-label', label + ' en ' + app.name);
         b.title = label;
         b.addEventListener('click', fn);
@@ -254,9 +257,9 @@
         focus.push(b);
         return b;
       };
-      mk('⏮', 'Anterior', () => act('prev', app.id));
-      mk(playing ? '⏸' : '▶', playing ? 'Pausar' : 'Reproducir', () => act('playpause', app.id));
-      mk('⏭', 'Siguiente', () => act('next', app.id));
+      mk('⏮', 'Anterior', () => act('prev', app.id), false, 'prev');
+      mk(playing ? '⏸' : '▶', playing ? 'Pausar' : 'Reproducir', () => act('playpause', app.id), false, 'playpause');
+      mk('⏭', 'Siguiente', () => act('next', app.id), false, 'next');
       mk('−', 'Bajar volumen', () => act('vol-down', app.id));
       mk('+', 'Subir volumen', () => act('vol-up', app.id));
       if (app.playback?.volume != null)

@@ -159,19 +159,39 @@ function clickCursor() {
   return activate(clickable);
 }
 function playbackAction(kind) {
-  // Spotify y similares: sus botones oficiales de reproducción.
+  // Botones oficiales primero, selector por selector: un selector
+  // combinado tocaría el primer «Play» de una tarjeta, no el del
+  // reproductor, y pausar/siguiente no hacía nada.
   const sels = {
-    toggle: '[data-testid="control-button-playpause"]',
-    next: '[data-testid="control-button-skip-forward"]',
-    prev: '[data-testid="control-button-skip-back"]'
-  };
-  const btn = document.querySelector(sels[kind]);
-  if (btn) { btn.click(); return true; }
+    toggle: ['[data-testid="control-button-playpause"]', '.ytp-play-button',
+      'footer button[aria-label="Pause" i]', 'footer button[aria-label="Pausar" i]',
+      'footer button[aria-label="Play" i]', 'footer button[aria-label="Reproducir" i]',
+      'button[aria-label="Pause" i]', 'button[aria-label="Pausar" i]',
+      'button[aria-label="Play" i]', 'button[aria-label="Reproducir" i]'],
+    next: ['[data-testid="control-button-skip-forward"]', '.ytp-next-button',
+      'button[aria-label="Next" i]', 'button[aria-label="Siguiente" i]',
+      'button[aria-label="Next track" i]', 'button[aria-label="Siguiente canción" i]',
+      'button[aria-label*="Next episode" i]', 'button[aria-label*="Siguiente episodio" i]'],
+    prev: ['[data-testid="control-button-skip-back"]', '.ytp-prev-button',
+      'button[aria-label="Previous" i]', 'button[aria-label="Anterior" i]',
+      'button[aria-label="Previous track" i]', 'button[aria-label="Canción anterior" i]']
+  }[kind] || [];
+  for (const sel of sels) {
+    const btn = document.querySelector(sel);
+    if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+      const r = btn.getBoundingClientRect();
+      fireClick(btn, r.left + r.width / 2, r.top + r.height / 2);
+      return true;
+    }
+  }
   const media = document.querySelector('video, audio');
   if (kind === 'toggle') {
     if (media) { media.paused ? media.play().catch(() => {}) : media.pause(); return true; }
     send('Space'); return true;
   }
+  // YouTube TV no trae botón de siguiente/anterior: Shift+N / Shift+P
+  // (lo manda el proceso principal como tecla real).
+  if (isYouTubeTv) { send(kind === 'next' ? 'next-track' : 'prev-track'); return true; }
   if (media && Number.isFinite(media.duration)) {
     media.currentTime = Math.max(0, Math.min(media.duration,
       media.currentTime + (kind === 'next' ? 10 : -10)));
