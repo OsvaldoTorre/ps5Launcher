@@ -242,6 +242,10 @@ let overlayWin = null;
 let runningGame = null; // { id, title, pid, uri, startedAt }
 const mediaState = new Map(); // id -> { background, title }
 let overlayReturn = null; // { kind: 'media'|'game'|'launcher'|'web', id }
+let overlayOpen = false;
+let overlayBackgroundWin = null;
+let overlayBackgroundFullscreen = false;
+let lastOverlayTransitionAt = 0;
 // Cualquier página web del launcher (tienda de Novedades/ofertas/gratis,
 // Explorar, inicio de sesión de plataformas) lleva el mismo puente de
 // mando que Media (media-preload.js): foco por secciones, cursor virtual
@@ -432,6 +436,18 @@ function registerGuideProtocol() {
           [path.resolve(process.argv[1] || '.')]);
   } catch { return false; }
 }
+function overlayBackgroundWindow() {
+  return overlayReturn?.kind === 'web' ? webWins.get(overlayReturn.id)?.win
+    : overlayReturn?.kind === 'media' ? mediaWins.get(overlayReturn.id) : mainWin;
+}
+function restoreOverlayBackgroundFullscreen() {
+  const win = overlayBackgroundWin;
+  if (!overlayBackgroundFullscreen || !win || win.isDestroyed()) return;
+  if (!win.isFullScreen()) {
+    try { win.setFullScreen(true); } catch {}
+  }
+}
+function markOverlayTransition() { lastOverlayTransitionAt = Date.now(); }
 function createOverlayWindow() {
   if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
   const display = screen.getPrimaryDisplay();
@@ -439,6 +455,7 @@ function createOverlayWindow() {
     x: display.bounds.x, y: display.bounds.y,
     width: display.bounds.width, height: display.bounds.height,
     frame: false, transparent: true, resizable: false, movable: false,
+    fullscreenable: true, simpleFullscreen: false,
     skipTaskbar: true, alwaysOnTop: true, show: false,
     backgroundColor: '#00000000', autoHideMenuBar: true, title: 'Superposición',
     webPreferences: {
@@ -451,7 +468,7 @@ function createOverlayWindow() {
   overlayWin.setAlwaysOnTop(true, 'screen-saver');
   overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlayWin.loadFile('overlay.html');
-  overlayWin.on('closed', () => { overlayWin = null; });
+  overlayWin.on('closed', () => { overlayWin = null; overlayOpen = false; });
   return overlayWin;
 }
 // Con la superposición abierta el mando solo la controla a ella:
@@ -476,6 +493,9 @@ function setBackgroundFocusable(focusable) {
     try { mainWin.webContents.send('overlay:visibility', !focusable); } catch {}
 }
 async function showOverlay(returnTo) {
+  if (overlayOpen) return;
+  overlayOpen = true;
+  markOverlayTransition();
   suspendAllMedia(true);
   suspendAllWeb(true);
   setBackgroundFocusable(false);
@@ -488,34 +508,45 @@ async function showOverlay(returnTo) {
       : runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
   }
   const w = createOverlayWindow();
-  const backWin0 = overlayReturn?.kind === 'web' ? webWins.get(overlayReturn.id)?.win
-    : overlayReturn?.kind === 'media' ? mediaWins.get(overlayReturn.id) : mainWin;
-  const display = backWin0 && !backWin0.isDestroyed()
-    ? screen.getDisplayMatching(backWin0.getBounds()) : screen.getPrimaryDisplay();
-  w.setBounds(display.bounds);
+  const backWin = overlayReturn?.kind === 'game' ? null : overlayBackgroundWindow();
+  overlayBackgroundWin = backWin && !backWin.isDestroyed() ? backWin : null;
+  overlayBackgroundFullscreen = !!(overlayBackgroundWin?.isFullScreen());
+  const display = overlayBackgroundWin
+    ? screen.getDisplayMatching(overlayBackgroundWin.getBounds())
+    : screen.getPrimaryDisplay();
   if (w.webContents.isLoading()) await new Promise(r => w.webContents.once('did-finish-load', r));
+  if (!overlayOpen) return; // guía/B la cerró mientras cargaba
   w.webContents.send('overlay:state', await multitaskState());
+  if (!overlayOpen) return;
   w.webContents.send('overlay:show');
-  // Al frente de verdad y con foco de mando inmediato: primero la
-  // ventana de fondo (launcher/app) visible, luego la superposición
-  // encima de todo. Sin esto, Windows dejaba VS Code al frente y la
-  // superposición se veía abajo sin poder controlarla.
-  const backWin = overlayReturn?.kind === 'web' ? webWins.get(overlayReturn.id)?.win
-    : overlayReturn?.kind === 'media' ? mediaWins.get(overlayReturn.id) : mainWin;
+  // Si el fondo está a pantalla completa, la superposición también:
+  // una ventana transparente normal con foco hacía que Windows
+  // mostrara la barra de tareas y el launcher quedaba así al volver.
+  // No se hace show()/moveTop() del fondo si ya está visible: eso
+  // también sacaba al launcher de pantalla completa en Windows.
   try { app.focus({ steal: true }); } catch {}
-  if (backWin && !backWin.isDestroyed() && overlayReturn?.kind !== 'game') {
-    backWin.show();
-    try { backWin.moveTop(); } catch {}
-  }
+  if (overlayBackgroundWin && !overlayBackgroundWin.isVisible())
+    overlayBackgroundWin.show();
+  restoreOverlayBackgroundFullscreen();
   w.setAlwaysOnTop(true, 'screen-saver');
+  if (overlayBackgroundFullscreen) {
+    if (!w.isFullScreen()) w.setFullScreen(true);
+  } else {
+    if (w.isFullScreen()) w.setFullScreen(false);
+    w.setBounds(display.bounds);
+  }
   w.show();
   try { w.moveTop(); } catch {}
   w.focus();
   w.webContents.focus();
-  // Windows a veces niega el primer foco (prevención de robo de
-  // foco): se reintenta un par de veces mientras siga abierta.
-  for (const delay of [60, 180]) setTimeout(() => {
-    if (!w.isDestroyed() && w.isVisible() && !w.isFocused()) {
+  // Windows a veces niega el primer foco o intenta salir de pantalla
+  // completa al cambiar la ventana activa: se reintenta sin tocar el
+  // fondo salvo para devolverle su pantalla completa si la perdió.
+  for (const delay of [60, 180, 400]) setTimeout(() => {
+    if (w.isDestroyed() || !overlayOpen || !w.isVisible()) return;
+    restoreOverlayBackgroundFullscreen();
+    if (overlayBackgroundFullscreen && !w.isFullScreen()) w.setFullScreen(true);
+    if (!w.isFocused()) {
       try { app.focus({ steal: true }); } catch {}
       try { w.moveTop(); } catch {}
       w.focus();
@@ -524,33 +555,52 @@ async function showOverlay(returnTo) {
   }, delay);
 }
 function hideOverlay() {
-  if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+  const wasOpen = overlayOpen;
+  overlayOpen = false;
+  if (wasOpen) markOverlayTransition();
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    overlayWin.hide();
+    // Salir de pantalla completa ya oculta: hacerlo visible dejaba
+    // ver la barra de tareas un instante y a veces se quedaba.
+    if (overlayWin.isFullScreen()) {
+      try { overlayWin.setFullScreen(false); } catch {}
+    }
+  }
   setBackgroundFocusable(true);
   // Solo despierta la app que queda en primer plano; las de fondo no.
   for (const [id, st] of mediaState) if (!st.background) setMediaSuspended(id, false);
   const web = foregroundWeb();
   if (web) setWebSuspended(web.id, false);
 }
-let lastOverlayToggleAt = 0;
-function toggleOverlay(returnTo) {
-  // La misma pulsación puede llegar dos veces (atajo global y tecla
-  // en la ventana con foco, o botón guía y ms-gamingoverlay): sin
-  // esto abría y cerraba al instante y parecía que no hacía nada.
+function toggleOverlay(returnTo, source = 'guide') {
+  // La misma pulsación guía puede llegar dos veces y por rutas
+  // distintas: Gamepad API en launcher/Media/superposición, atajo
+  // global, tecla en la ventana y ms-gamingoverlay (que además puede
+  // tardar porque Windows abre otra instancia). Sin una sola puerta
+  // con memoria, la segunda copia reabría lo que la primera cerró y
+  // parecía que guía no cerraba. El protocolo duplicado se ignora
+  // hasta 1.5 s después de cualquier apertura/cierre; las demás
+  // rutas, 750 ms. Una pulsación posterior sí alterna abrir/cerrar.
   const now = Date.now();
-  if (now - lastOverlayToggleAt < 750) return;
-  lastOverlayToggleAt = now;
-  if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
+  const duplicateWindow = source === 'protocol' ? 1500 : 750;
+  if (now - lastOverlayTransitionAt < duplicateWindow) return;
+  if (overlayOpen) {
     suspendAllMedia(true);
     suspendAllWeb(true);
-    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
-    setBackgroundFocusable(true);
+    hideOverlay();
     resumeReturn();
   } else showOverlay(returnTo);
 }
 function focusLauncher() {
   if (!mainWin || mainWin.isDestroyed()) return;
   mainWin.show();
+  if (overlayBackgroundWin === mainWin) restoreOverlayBackgroundFullscreen();
   mainWin.focus();
+  for (const delay of [60, 180, 400]) setTimeout(() => {
+    if (!mainWin || mainWin.isDestroyed() || overlayOpen) return;
+    if (overlayBackgroundWin === mainWin) restoreOverlayBackgroundFullscreen();
+    if (mainWin.isVisible() && !mainWin.isFocused()) mainWin.focus();
+  }, delay);
 }
 function resumeReturn() {
   const r = overlayReturn;
@@ -561,7 +611,9 @@ function resumeReturn() {
       suspendAllMedia(true);
       suspendAllWeb(true, r.id);
       setWebSuspended(r.id, false);
-      entry.win.show(); entry.win.focus(); return;
+      entry.win.show();
+      if (overlayBackgroundWin === entry.win) restoreOverlayBackgroundFullscreen();
+      entry.win.focus(); return;
     }
   }
   if (r?.kind === 'media') {
@@ -569,7 +621,9 @@ function resumeReturn() {
     if (w && !w.isDestroyed()) {
       mediaState.set(r.id, { ...mediaState.get(r.id), background: false });
       suspendAllMedia(true); setMediaSuspended(r.id, false);
-      w.show(); w.focus(); sendMultitaskState(); return;
+      w.show();
+      if (overlayBackgroundWin === w) restoreOverlayBackgroundFullscreen();
+      w.focus(); sendMultitaskState(); return;
     }
   }
   suspendAllMedia(true);
@@ -1602,7 +1656,10 @@ ipcMain.handle('multitask:show-overlay', (_e, returnTo) => { showOverlay(returnT
 ipcMain.handle('multitask:toggle-overlay', (_e, returnTo) => { toggleOverlay(returnTo); return { ok: true }; });
 ipcMain.handle('overlay:action', async (_e, action, id) => {
   switch (action) {
+    case 'guide-seen':
+      markOverlayTransition(); return { ok: true };
     case 'resume':
+      if (!overlayOpen) return { ok: true }; // copia tardía de guía
       hideOverlay(); resumeReturn(); return { ok: true };
     case 'home':
       overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
@@ -1800,11 +1857,11 @@ ipcMain.handle('os:action', async (e, action) => {
 const gotSingleInstance = app.requestSingleInstanceLock();
 if (!gotSingleInstance) app.quit();
 app.on('second-instance', (_e, argv) => {
-  if ((argv || []).some(a => /^ms-gamingoverlay:/i.test(a || ''))) toggleOverlay();
+  if ((argv || []).some(a => /^ms-gamingoverlay:/i.test(a || ''))) toggleOverlay(null, 'protocol');
   else focusLauncher();
 });
 app.on('open-url', (e, url) => {
-  if (/^ms-gamingoverlay:/i.test(url || '')) { e.preventDefault(); toggleOverlay(); }
+  if (/^ms-gamingoverlay:/i.test(url || '')) { e.preventDefault(); toggleOverlay(null, 'protocol'); }
 });
 
 app.whenReady().then(async () => {

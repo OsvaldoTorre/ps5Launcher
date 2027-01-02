@@ -421,7 +421,12 @@
       pulse('d', b(13) || axis(1) > .5, () => move(0, 1));
       pulse('a', b(0), accept, false);
       pulse('b', b(1), back, false);
-      pulse('guide', b(16), back, false);
+      pulse('guide', b(16), () => {
+        // Avisar al proceso principal: la copia ms-gamingoverlay de
+        // esta misma pulsación no debe reabrir/cerrar otra vez.
+        act('guide-seen');
+        back();
+      }, false);
     }
     setTimeout(poll, 16);
   })();
