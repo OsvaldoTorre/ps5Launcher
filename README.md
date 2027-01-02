@@ -8,8 +8,12 @@ Launcher de juegos para PC con una interfaz inspirada en PlayStation 5. Reúne j
 
 - Detecta juegos instalados en **Steam** en Windows y Linux.
 - Detecta instalaciones de **Epic Games** y **GOG** en Windows.
-- Permite agregar juegos o accesos directos desde `games.json`.
+- Permite agregar, editar y quitar juegos de PC desde la interfaz (Biblioteca → Agregar juego), además de los accesos manuales de `games.json`.
+- **Usuarios locales estilo consola**: crear tu usuario con nombre y avatar (foto propia o formas/colores), elegirlo en la bienvenida y cambiar de usuario cuando quieras. Cada usuario tiene su perfil, nivel, trofeos locales, juegos agregados y cuentas de plataforma separadas.
+- Conexión de cuentas de **Steam, Epic Games, GOG y Xbox** por usuario (Ajustes → Usuarios y cuentas): biblioteca completa con portadas, logros donde la plataforma los entrega y descarga abriendo la tienda oficial. Xbox solo biblioteca y logros, sin descarga directa. Cada usuario tiene **una sola cuenta por plataforma** (máximo una Steam, una Epic, una GOG y una Xbox), con «Conectar cuenta» / «Cambiar cuenta», sincronizar y desconectar en Ajustes → Usuarios y cuentas. Las bibliotecas se unen sin duplicar juegos y cada juego recuerda qué plataforma lo tiene.
+- **Cambio de sesión al jugar (Windows)**: al iniciar un juego, la sesión de su plataforma pasa automáticamente a la cuenta del usuario activo antes de abrirlo. Si un juego está en varias plataformas, eliges con cuál jugarlo y queda guardado (con **…** se cambia la elección). En Steam el cambio usa las cuentas que ya iniciaron sesión en esta PC; en Epic, GOG y Xbox la sesión de cada cuenta se guarda por separado en una bóveda local y se restaura al jugar. La primera vez cada cuenta inicia sesión en la app oficial y vuelve a tocar Jugar para guardar su sesión; si la plataforma invalida la sesión guardada, su app pedirá entrar de nuevo y la sesión renovada se vuelve a guardar al cambiar de cuenta. El launcher nunca guarda contraseñas. Al salir del juego se regresa al launcher con el mismo usuario.
 - Muestra una biblioteca, una sección Explorar y ofertas/juegos gratis.
+- Inicio estilo PS5 con tarjetas de actividades, buscador de juegos y ajustes (pantalla completa, reescaneo, agregar juego y perfil).
 - Incluye navegación con teclado, mouse y mandos compatibles con la Gamepad API del navegador.
 - Puede ejecutarse en ventana o a pantalla completa.
 
@@ -22,7 +26,7 @@ Las novedades y promociones se consultan en línea desde las tiendas. La disponi
 - Conexión a Internet para instalar dependencias y cargar novedades, promociones y ciertos recursos gráficos.
 - En Linux, Steam instalado para que el escáner pueda detectar sus juegos. El escáner de Epic Games y GOG está limitado a Windows.
 
-Electron 33 y `hls.js` se instalan como dependencias del proyecto.
+Electron de castLabs (ECS, con Widevine para que Spotify/Netflix puedan reproducir su contenido protegido) y `hls.js` se instalan como dependencias del proyecto. Al actualizar con `git pull`, vuelve a correr `npm install` (en Windows, `npm.cmd install`; si npm bloquea el instalador, `npm.cmd install-scripts approve electron` y otra vez `npm.cmd install`). La primera vez, Widevine se descarga solo al abrir el launcher.
 
 ## Instalación y ejecución
 
@@ -54,6 +58,7 @@ La ventana se puede alternar entre pantalla completa y ventana con **F11**. El t
 | Volver a buscar juegos (en Biblioteca) | R |
 | Cambiar el orden (en Biblioteca) | S |
 | Alternar pantalla completa | F11 |
+| Centro de control | Inicio o F1 |
 
 También puedes seleccionar elementos con el mouse.
 
@@ -64,23 +69,34 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 | Mover el foco | Cruceta o stick izquierdo |
 | Aceptar | A |
 | Volver | B |
-| Actualizar / buscar de nuevo | X |
-| Cambiar el orden de la biblioteca | Y |
-| Cambiar pestaña de la biblioteca o salir de la sección | LB / RB |
+| Ordenar / actualizar según la sección | X |
+| Buscar en juegos, Media, canales, tiendas y ajustes | Y |
+| Cambiar sección, pestaña, filtro o página | LB / RB |
+| Superposición multitarea | Botón guía |
+| Centro de control | Inicio o F1 (teclado) |
 
 ### Secciones principales
 
-- **Games** muestra accesos a Explorar, juegos detectados como instalados, Biblioteca y Tienda.
-- **Biblioteca** permite filtrar entre instalados, colección y tiendas; cambiar el orden y volver a escanear.
-- **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG.
-- **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games. Los precios pueden mostrarse en USD según los datos de las tiendas.
-- **Media**, Capturas y Mandos aparecen como espacios de interfaz; su funcionalidad todavía no está implementada.
+- **Inicio animado** recreado desde cero: pantalla negra, partículas en órbita, formas △ ○ ✕ □ que se dibujan con resplandor y pantalla de bienvenida con tu avatar en círculo («Bienvenido de nuevo») antes de entrar a Games; se salta con cualquier tecla, clic o botón del mando. El menú lleva partículas ambientales sutiles y cada sección entra con la fila y las tarjetas escalonadas, como en consola. Respeta «reducir movimiento» del sistema y el ajuste propio en Accesibilidad.
+
+- **Games** muestra Welcome con widgets (almacenamiento, mando, trofeos, actividad reciente, galería multimedia y tu colección, con datos reales de esta PC), Explorar, juegos detectados como instalados, Biblioteca y Tienda.
+- **Biblioteca** estilo Game Library de PS5: pestañas Tu colección, Instalado, Steam, Epic Games, GOG y Xbox, tarjeta destacada y cuadrícula de portadas cuadradas en todas las pestañas; buscador en la barra y orden por nombre, más jugados, instalados primero o tienda. En la pestaña de una plataforma, tocar un juego lo abre con la cuenta dueña de esa plataforma.
+- **Explorar** muestra novedades y próximos lanzamientos de Steam, Epic Games y GOG, con la primera tarjeta destacada ancha; al abrir una se ve su ficha con fondo, datos y lista de deseos local.
+- **Tienda** muestra promociones de Steam y GOG y juegos gratis actuales o próximos de Epic Games, con oferta destacada ancha y ficha al abrir cada juego (precio, fecha y lista de deseos local guardada en esta PC). Los precios pueden mostrarse en USD según los datos de las tiendas.
+- **Media** estilo PS5: fila de apps de TV/consola (YouTube en su versión de TV, Netflix, Disney+, Prime Video, Max, Spotify, Twitch, Crunchyroll y Canales de TV —guía tipo LG Channels con Pluto TV, ViX, Tubi, Plex y Canela.TV, servicios oficiales gratuitos y legales que abren su web en vivo—) que se abren dentro del launcher a pantalla completa, con sesión separada por usuario del launcher, mando adaptado (cruceta/stick izquierdo foco preciso por secciones y desplazamiento vertical a fondo, stick derecho cursor virtual con imán, A/× reproducir/aceptar, X pausa, LT/RT anterior/siguiente, B/○ atrás y mantener ○ para dejarla en segundo plano; YouTube TV va con mando nativo, sin cursor virtual ni foco adaptado, y un toque de ○ vuelve del video a su pantalla principal; con mando el cursor del mouse se oculta y reaparece al mover el mouse) y vuelta al launcher con Esc, iconos oficiales de cada app y, al seleccionar una, su trailer/promocional oficial de fondo en bucle y silenciado (el logo queda solo en el icono; sin trailer usable, imagen promocional oficial; respeta «reducir movimiento» y necesita internet, si no se ve la imagen promocional), mosaico «Todas las apps» con la cuadrícula completa e imágenes reales, Videos/Música/Capturas/Descargas se exploran y reproducen dentro del launcher con conteo real y tarjeta de tu media abajo a la derecha.
+- **Perfil** con pestañas Resumen, Juegos y Trofeos como en consola: tarjetas de trofeos/nivel/juegos/colección, selector de avatar en círculos (o tu foto), jugados recientemente en filas, y trofeos con resumen, tarjetas en fila y lista con progreso.
+- **Buscar** a pantalla completa con Y o la lupa: juegos de todas las plataformas, apps de Media, canales de TV, novedades, ofertas y ajustes; con mando se escribe en el teclado en pantalla.
+- **Superposición multitarea** con el botón guía, como en consola: aparece sobre el juego o la app sin cerrarlos, con volver a lo que estabas, accesos a Inicio/Media y mini reproductor de las apps abiertas con su icono y portada (anterior, reproducir/pausar, siguiente, volumen, abrir o cerrar con confirmación). Con la superposición abierta el mando solo la controla a ella: las apps de fondo no se mueven. Las apps de Media se pueden dejar en **segundo plano** manteniendo ○ dentro de la app: la música de YouTube o Spotify sigue sonando mientras juegas, y desde la superposición cambias entre el juego y la app. Cerrar una app de verdad es desde la superposición, con confirmación. Con un juego o una app abierta, Win+G y Ctrl+Alt+G también abren la superposición en vez de Game Bar. Límite honesto: si el juego va en pantalla completa exclusiva o Windows reserva el botón guía en tu equipo, la superposición puede no verse encima; usa modo ventana sin bordes en el juego o Ctrl+Alt+G.
+- **Centro de control** inferior como el de consola (tecla Inicio, F1 o clic en el reloj): tarjetas de actividad, trofeos, almacenamiento, mando, media y tienda, barra de accesos rápidos y paneles de notificaciones locales y sonido.
+- **Ajustes del sistema** como página completa estilo PS5: Accesibilidad, Red, Pantalla y video, Sonido, Almacenamiento (barra de espacio usado/libre), Accesorios, Notificaciones, Capturas y galería, Energía y Launcher. Pantalla, sonido, red, mandos y almacenamiento se consultan y editan dentro del launcher sin abrir ventanas del sistema; también permite cerrar sesión, suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
 
 Si no se encuentra ningún juego instalado ni agregado manualmente, se muestran juegos de ejemplo desde `games.demo.json`. Estos ejemplos son solo visuales y no se pueden iniciar.
 
 ## Agregar o personalizar juegos
 
-Edita `games.json`, que contiene una lista JSON. Puedes agregar un juego manual o usar una entrada para personalizar uno detectado automáticamente. Por ejemplo:
+Desde la interfaz: entra a **Biblioteca → + Agregar juego**, elige el ejecutable y, si quieres, portada y fondo. Esos juegos se guardan en los datos de usuario de la app y se pueden editar (✎ o tecla E) o quitar (🗑 o tecla Supr, con confirmación) sin desinstalar nada.
+
+También puedes editar `games.json`, que contiene una lista JSON. Puedes agregar un juego manual o usar una entrada para personalizar uno detectado automáticamente. Por ejemplo:
 
 ```json
 [
@@ -158,16 +174,21 @@ ps5-launcher/
 ├── main.js             # Ventanas, IPC, escaneo y lanzamiento
 ├── preload.js          # API segura entre la interfaz y Electron
 ├── scanner.js          # Detección de juegos instalados
+├── accounts.js         # Cuentas Steam/Epic/GOG/Xbox por usuario (sesión oficial, token local)
+├── sessions.js         # Cambio de sesión de plataforma al jugar, por usuario
 └── package.json        # Dependencias y comandos npm
 ```
 
 ## Datos y privacidad
 
 - `games.json`, `games.demo.json` y `system.json` son archivos de configuración del proyecto.
-- La última fecha de inicio se guarda en el directorio de datos de usuario de Electron, no en `games.json`.
+- La última fecha y el conteo de inicios, tu perfil y los juegos agregados desde la interfaz se guardan en el directorio de datos de usuario de Electron, no en `games.json`.
+- Los trofeos son locales del launcher y se calculan de esos inicios registrados; no son trofeos de PlayStation ni de las tiendas.
 - Parte del arte descargado puede guardarse en la caché de datos de usuario.
 - Explorar, las promociones y la consulta de algunos recursos gráficos requieren conexión a servicios de Steam, Epic Games o GOG.
 - La aplicación no solicita credenciales de esas tiendas para escanear instalaciones locales. Las páginas de tienda se abren en una ventana propia y mantienen su sesión local de navegador.
+- Al conectar una cuenta, la sesión se inicia en la página oficial de la plataforma y el launcher nunca ve ni guarda tu contraseña: solo guarda el acceso (token o id de cuenta) en el directorio de datos de usuario, cifrado con el llavero del sistema cuando está disponible. Desconectar borra ese acceso, su sesión guardada y la biblioteca de esa cuenta; las demás plataformas y lo local no se tocan. Cada usuario del launcher guarda sus cuentas por separado, cifradas por usuario; borrar un usuario borra también sus cuentas del launcher.
+- Steam conecta sin credenciales (OpenID); su API key es opcional y solo hace falta si tu perfil es privado. Epic, GOG y Xbox exigen credenciales de app para leer tu biblioteca: las pegas tú en Ajustes → Usuarios y cuentas → Credenciales y quedan cifradas en tu PC, nunca en el repo. Para Xbox registra una app en Microsoft con redirect `http://localhost` y pega su Client ID.
 
 ## Solución de problemas
 

@@ -1,16 +1,146 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+// Electron de castLabs (ECS): trae Widevine, sin el cual Spotify,
+// Netflix y compañía no pueden reproducir su contenido protegido.
+const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session, globalShortcut, components } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const os = require('os');
+const { spawn, execFile } = require('child_process');
+const { pathToFileURL } = require('url');
 
 const { scanInstalled } = require('./scanner');
+const accounts = require('./accounts');
+const sessions = require('./sessions');
 
 // games.json = juegos manuales o ajustes sobre los detectados (portada, hero, tagline, "hidden"...).
 const MANUAL = path.join(__dirname, 'games.json');
 const DEMO = path.join(__dirname, 'games.demo.json');
 const SYSTEM = path.join(__dirname, 'system.json');
 const playedFile = () => path.join(app.getPath('userData'), 'played.json');
+const profileFile = () => path.join(app.getPath('userData'), 'profile.json');
+const manualFile = () => path.join(app.getPath('userData'), 'manual-games.json');
+const usersFile = () => path.join(app.getPath('userData'), 'users.json');
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2)); };
+// played.json antes guardaba solo la fecha; ahora también cuenta inicios reales desde el launcher.
+function readPlayed() {
+  const raw = activeUser()?.played || {};
+  const out = {};
+  for (const [id, v] of Object.entries(raw || {})) {
+    if (typeof v === 'number') out[id] = { last: v, launches: v ? 1 : 0 };
+    else if (v && typeof v === 'object') out[id] = { last: Number(v.last) || 0, launches: Math.max(0, Number(v.launches) || 0) };
+  }
+  return out;
+}
+// Avatares de colores con formas, generados aquí (sin assets de terceros).
+const AVATAR_PRESETS = {
+  azul: ['#2b5bff', '#0a1e5c', '△'], verde: ['#1db954', '#06351a', '○'],
+  naranja: ['#f47521', '#5c2403', '×'], violeta: ['#772ce8', '#2a0a5c', '□'],
+  rosa: ['#e83e8c', '#5c0d33', '△'], turquesa: ['#0e9f8a', '#04332c', '○'],
+  dorado: ['#f2c230', '#5c4303', '×'], gris: ['#8b8e94', '#26282e', '□']
+};
+function avatarPresetUri(id) {
+  const preset = AVATAR_PRESETS[id];
+  if (!preset) return '';
+  const [a, b, shape] = preset;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'>`
+    + `<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>`
+    + `<stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs>`
+    + `<rect width='256' height='256' fill='url(#g)'/>`
+    + `<text x='128' y='168' font-size='130' text-anchor='middle' fill='rgba(255,255,255,.92)' font-family='sans-serif'>${shape}</text></svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+// ---------- Usuarios locales del launcher (estilo PS5) ----------
+// Cada usuario tiene su nombre, avatar, perfil, trofeos (inicios),
+// juegos agregados y cuentas de plataforma separadas. Los juegos
+// instalados en la PC son de la máquina; la colección de cada cuenta
+// y lo agregado a mano es de cada usuario.
+// Migración: el perfil/inicios/manuales anteriores pasan al primer
+// usuario y los archivos viejos quedan intactos como respaldo.
+let usersCache = null;
+function newUserId() {
+  return 'usuario-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function hydrateUser(u) {
+  return {
+    id: String(u.id), name: String(u.name || 'Jugador').slice(0, 40),
+    avatar: typeof u.avatar === 'string' ? u.avatar : '',
+    avatarPreset: AVATAR_PRESETS[u.avatarPreset] ? u.avatarPreset : '',
+    customized: !!u.customized, createdAt: u.createdAt || 0,
+    played: u.played && typeof u.played === 'object' ? u.played : {},
+    manualGames: Array.isArray(u.manualGames) ? u.manualGames : [],
+    // Plataforma elegida para juegos que están en varias plataformas.
+    gameOwners: u.gameOwners && typeof u.gameOwners === 'object' ? u.gameOwners : {},
+    favorites: Array.isArray(u.favorites) ? u.favorites.map(String) : []
+  };
+}
+function readUsers() {
+  if (usersCache) return usersCache;
+  const raw = readJson(usersFile(), null);
+  if (raw && Array.isArray(raw.users) && raw.users.length) {
+    usersCache = {
+      activeUserId: raw.activeUserId,
+      users: raw.users.map(hydrateUser),
+      platformSessions: raw.platformSessions || { last: {}, pending: {} }
+    };
+  } else {
+    const prevProfile = readJson(profileFile(), {});
+    const first = hydrateUser({
+      id: 'usuario-1',
+      name: prevProfile.name || 'Jugador',
+      avatar: prevProfile.avatar || '',
+      avatarPreset: prevProfile.avatarPreset || '',
+      customized: !!prevProfile.customized,
+      createdAt: Date.now(),
+      played: readJson(playedFile(), {}),
+      manualGames: readJson(manualFile(), [])
+    });
+    usersCache = { activeUserId: first.id, users: [first], platformSessions: { last: {}, pending: {} } };
+    saveUsers();
+  }
+  if (!usersCache.users.some(u => u.id === usersCache.activeUserId))
+    usersCache.activeUserId = usersCache.users[0].id;
+  return usersCache;
+}
+function saveUsers() {
+  writeJson(usersFile(), usersCache);
+}
+function activeUser() {
+  const store = readUsers();
+  return store.users.find(u => u.id === store.activeUserId) || store.users[0];
+}
+function publicUser(u) {
+  return {
+    id: u.id, name: u.name,
+    avatar: u.avatar && fs.existsSync(u.avatar) ? pathToFileURL(u.avatar).href : avatarPresetUri(u.avatarPreset),
+    avatarPreset: u.avatarPreset, customized: u.customized,
+    active: u.id === readUsers().activeUserId
+  };
+}
+function publicUsers() {
+  const store = readUsers();
+  return { users: store.users.map(publicUser), activeUserId: store.activeUserId };
+}
+function setActiveUser(userId) {
+  const store = readUsers();
+  if (!store.users.some(u => u.id === userId)) return null;
+  store.activeUserId = userId;
+  saveUsers();
+  accounts.setActiveUser(userId);
+  cache = null;
+  return activeUser();
+}
+function readProfile() {
+  const u = activeUser();
+  return { ...publicUser(u), userId: u.id };
+}
+function readManualGames() {
+  const list = activeUser()?.manualGames || [];
+  return Array.isArray(list) ? list.filter(g => g && g.id && g.title && g.exe) : [];
+}
+function saveManualGames(list) {
+  activeUser().manualGames = list;
+  saveUsers();
+}
 const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 function epicAppName(uri) {
@@ -31,16 +161,308 @@ async function loadGames(force) {
     if (hit) Object.assign(hit, clean(m), { id: hit.id });
     else list.push({ store: 'local', installed: true, ...clean(m), id: m.id || 'manual-' + norm(m.title) });
   }
+  // Juegos agregados desde la interfaz: viven en datos del usuario, no en games.json del repo.
+  for (const m of readManualGames()) {
+    if (list.some(d => d.id === m.id)) continue;
+    list.push({
+      ...m, store: 'local', installed: true, manual: true,
+      cover: m.coverPath && fs.existsSync(m.coverPath) ? pathToFileURL(m.coverPath).href : '',
+      hero: m.heroPath && fs.existsSync(m.heroPath) ? pathToFileURL(m.heroPath).href : ''
+    });
+  }
+  // Biblioteca de las cuentas conectadas (una Steam, Epic, GOG y Xbox
+  // por usuario): se une sin duplicar juegos. Si el juego ya está
+  // instalado, manda el instalado y las cuentas aportan portada, logros
+  // y tiempo jugado. Cada juego recuerda qué plataforma lo tiene
+  // (owners) para cambiar a esa cuenta antes de abrirlo; si está en
+  // varias plataformas, se elige con cuál jugarlo.
+  for (const ag of accounts.accountGames()) {
+    const hit = list.find(d => d.id === ag.id || norm(d.title) === norm(ag.title));
+    if (hit) {
+      hit.fromAccount = true;
+      hit.owners = hit.owners || [];
+      for (const owner of ag.owners || [])
+        if (!hit.owners.some(o => o.accountKey === owner.accountKey)) hit.owners.push(owner);
+      if (!hit.externalId && hit.store === ag.store) hit.externalId = ag.externalId;
+      if (!hit.installUri && hit.store === ag.store) hit.installUri = ag.installUri;
+      if (!hit.cover && ag.cover) hit.cover = ag.cover;
+      if (!hit.hero && ag.hero) hit.hero = ag.hero;
+      if (ag.achievements && !hit.achievements) hit.achievements = ag.achievements;
+      if (ag.playtimeMinutes) hit.playtimeMinutes = Math.max(hit.playtimeMinutes || 0, ag.playtimeMinutes);
+      if (ag.lastPlayed) hit.lastPlayed = Math.max(hit.lastPlayed || 0, ag.lastPlayed);
+    } else list.push({ ...ag });
+  }
+  const gameOwners = activeUser()?.gameOwners || {};
+  const favorites = new Set(activeUser()?.favorites || []);
+  for (const g of list) {
+    g.owners = g.owners || [];
+    g.preferredOwnerKey = gameOwners[g.id] || '';
+    g.favorite = favorites.has(g.id);
+  }
   list = list.filter(g => !g.hidden);
   let demo = false;
   if (!list.length) { list = readJson(DEMO, []); demo = true; } // sin juegos: se muestran ejemplos
-  const played = readJson(playedFile(), {});
-  list.forEach(g => { g.lastPlayed = Math.max(g.lastPlayed || 0, played[g.id] || 0); g.demo = demo; });
+  const played = readPlayed();
+  list.forEach(g => {
+    g.favorite = favorites.has(g.id);
+    g.lastPlayed = Math.max(g.lastPlayed || 0, played[g.id]?.last || 0);
+    g.launches = played[g.id]?.launches || 0;
+    g.demo = demo;
+  });
   return (cache = list);
 }
 function markPlayed(id) {
-  const p = readJson(playedFile(), {}); p[id] = Date.now();
-  try { fs.writeFileSync(playedFile(), JSON.stringify(p)); } catch {}
+  const p = readPlayed();
+  p[id] = { last: Date.now(), launches: (p[id]?.launches || 0) + 1 };
+  activeUser().played = p;
+  try { saveUsers(); } catch {}
+  if (cache) cache.forEach(g => { if (g.id === id) { g.lastPlayed = p[id].last; g.launches = p[id].launches; } });
+}
+
+const sessionVaultDir = () => path.join(app.getPath('userData'), 'session-vault');
+// Cuentas de plataformas (Ajustes → Usuarios y cuentas).
+accounts.register(ipcMain, {
+  userData: app.getPath('userData'),
+  getParent: e => BrowserWindow.fromWebContents(e.sender),
+  onLibraryChanged: () => { cache = null; },
+  onDisconnectAccount: accountKey => sessions.deleteVault([accountKey], sessionVaultDir()),
+  activeUser: readUsers().activeUserId,
+  migrationUser: readUsers().users[0].id
+});
+
+// ---------- Multitarea tipo consola (botón guía) ----------
+// Superposición sobre el juego o la app sin cerrarlos, apps de Media
+// en segundo plano con la música sonando y mini reproductor. La
+// ventana de superposición va siempre encima; un juego en pantalla
+// completa exclusiva o Windows reservando el botón guía pueden
+// impedir que se vea encima: se avisa en la propia superposición.
+let mainWin = null;
+let overlayWin = null;
+let runningGame = null; // { id, title, pid, uri, startedAt }
+const mediaState = new Map(); // id -> { background, title }
+let overlayReturn = null; // { kind: 'media'|'game'|'launcher', id }
+// Icono oficial, portada y colores de cada app para que en la
+// superposición se vean como tarjetas, no como puro texto.
+const MEDIA_ART = {
+  youtube: ['youtube', '#c81e1e'], netflix: ['netflix', '#b00610'],
+  disney: ['disney', '#1d3fae'], prime: ['prime', '#146eb4'],
+  max: ['max', '#002be7'], spotify: ['spotify', '#1db954'],
+  twitch: ['twitch', '#772ce8'], crunchyroll: ['crunchyroll', '#f47521']
+};
+function mediaArt(id) {
+  const [icon, color] = MEDIA_ART[id] || ['tv', '#0ea5b7'];
+  return {
+    icon: 'assets/media/' + icon + '.svg',
+    backdrop: 'assets/media/' + icon + '-backdrop.svg',
+    color
+  };
+}
+function mediaAppList() {
+  return [...mediaWins.entries()]
+    .filter(([, w]) => w && !w.isDestroyed())
+    .map(([id, w]) => ({
+      id, name: MEDIA_APPS[id]?.name || id, ...mediaArt(id),
+      background: !!mediaState.get(id)?.background,
+      title: mediaState.get(id)?.title || w.getTitle() || '',
+      audible: (() => { try { return w.webContents.isCurrentlyAudible(); } catch { return false; } })()
+    }));
+}
+async function mediaPlayback(id) {
+  const w = mediaWins.get(id);
+  if (!w || w.isDestroyed()) return null;
+  try {
+    return await w.webContents.executeJavaScript(`(() => {
+      const m = document.querySelector('video, audio');
+      const clean = t => (t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      return {
+        title: clean(document.title),
+        hasMedia: !!m,
+        paused: m ? m.paused : null,
+        volume: m ? m.volume : null,
+        muted: m ? m.muted : null
+      };
+    })()`, true);
+  } catch { return null; }
+}
+async function multitaskState() {
+  const apps = mediaAppList();
+  for (const a of apps) a.playback = await mediaPlayback(a.id);
+  return {
+    game: runningGame ? { id: runningGame.id, title: runningGame.title, cover: runningGame.cover || '', uri: !!runningGame.uri } : null,
+    apps,
+    returnTo: overlayReturn,
+    platform: process.platform
+  };
+}
+function sendMultitaskState() {
+  if (mainWin && !mainWin.isDestroyed())
+    mainWin.webContents.send('multitask:changed', {
+      game: runningGame ? { id: runningGame.id, title: runningGame.title, cover: runningGame.cover || '' } : null,
+      apps: mediaAppList()
+    });
+}
+function refreshGuideShortcuts() {
+  const active = !!runningGame || mediaWins.size > 0;
+  for (const accel of ['Super+G', 'Control+Alt+G']) {
+    try {
+      if (active && !globalShortcut.isRegistered(accel))
+        globalShortcut.register(accel, () => toggleOverlay());
+      else if (!active && globalShortcut.isRegistered(accel))
+        globalShortcut.unregister(accel);
+    } catch {}
+  }
+}
+function createOverlayWindow() {
+  if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
+  const display = screen.getPrimaryDisplay();
+  overlayWin = new BrowserWindow({
+    x: display.bounds.x, y: display.bounds.y,
+    width: display.bounds.width, height: display.bounds.height,
+    frame: false, transparent: true, resizable: false, movable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false,
+    backgroundColor: '#00000000', autoHideMenuBar: true, title: 'Superposición',
+    webPreferences: {
+      preload: path.join(__dirname, 'overlay-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      backgroundThrottling: false
+    }
+  });
+  overlayWin.setMenuBarVisibility(false);
+  overlayWin.setAlwaysOnTop(true, 'screen-saver');
+  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWin.loadFile('overlay.html');
+  overlayWin.on('closed', () => { overlayWin = null; });
+  return overlayWin;
+}
+// Con la superposición abierta el mando solo la controla a ella:
+// las apps de Media quedan suspendidas y no se mueven detrás.
+function setMediaSuspended(id, on) {
+  const w = mediaWins.get(id);
+  if (w && !w.isDestroyed()) { try { w.webContents.send('media:suspend', !!on); } catch {} }
+}
+function suspendAllMedia(on) {
+  for (const id of mediaWins.keys()) setMediaSuspended(id, on);
+}
+// Fondo congelado con la superposición abierta: ni el launcher ni las
+// apps de Media reciben mando o teclado hasta cerrarla.
+function setBackgroundFocusable(focusable) {
+  try { if (mainWin && !mainWin.isDestroyed()) mainWin.setFocusable(focusable); } catch {}
+  for (const w of mediaWins.values())
+    try { if (!w.isDestroyed()) w.setFocusable(focusable); } catch {}
+}
+async function showOverlay(returnTo) {
+  suspendAllMedia(true);
+  setBackgroundFocusable(false);
+  if (returnTo) overlayReturn = returnTo;
+  else if (!overlayReturn) {
+    const fg = mediaAppList().find(a => !a.background);
+    overlayReturn = fg ? { kind: 'media', id: fg.id }
+      : runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
+  }
+  const w = createOverlayWindow();
+  const display = screen.getPrimaryDisplay();
+  w.setBounds(display.bounds);
+  if (w.webContents.isLoading()) await new Promise(r => w.webContents.once('did-finish-load', r));
+  w.webContents.send('overlay:state', await multitaskState());
+  w.show();
+  w.focus();
+  w.webContents.focus();
+}
+function hideOverlay() {
+  if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+  setBackgroundFocusable(true);
+  // Solo despierta la app que queda en primer plano; las de fondo no.
+  for (const [id, st] of mediaState) if (!st.background) setMediaSuspended(id, false);
+}
+function toggleOverlay(returnTo) {
+  if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
+    suspendAllMedia(true);
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
+    setBackgroundFocusable(true);
+    resumeReturn();
+  } else showOverlay(returnTo);
+}
+function focusLauncher() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  mainWin.show();
+  mainWin.focus();
+}
+function resumeReturn() {
+  const r = overlayReturn;
+  overlayReturn = null;
+  if (r?.kind === 'media') {
+    const w = mediaWins.get(r.id);
+    if (w && !w.isDestroyed()) {
+      mediaState.set(r.id, { ...mediaState.get(r.id), background: false });
+      suspendAllMedia(true); setMediaSuspended(r.id, false);
+      w.show(); w.focus(); sendMultitaskState(); return;
+    }
+  }
+  suspendAllMedia(true);
+  if (r?.kind === 'game' && runningGame) {
+    // El juego sigue abierto detrás; solo se retira la superposición
+    // y el launcher no se pone encima.
+    if (mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !runningGame.uri)
+      mainWin.hide();
+    return;
+  }
+  focusLauncher();
+}
+function sendMediaToBackground(id, { focusHome = true } = {}) {
+  const w = mediaWins.get(id);
+  if (!w || w.isDestroyed()) return false;
+  mediaState.set(id, { ...mediaState.get(id), background: true, title: w.getTitle() || '' });
+  // No se cierra ni se pausa: la música sigue sonando en segundo plano,
+  // pero el mando ya no la mueve.
+  setMediaSuspended(id, true);
+  w.hide();
+  sendMultitaskState();
+  refreshGuideShortcuts();
+  if (focusHome) focusLauncher();
+  return true;
+}
+async function mediaControl(id, action) {
+  const w = mediaWins.get(id);
+  if (!w || w.isDestroyed()) return { ok: false, error: 'Esa app ya no está abierta.' };
+  const script = `(() => {
+    const m = document.querySelector('video, audio');
+    const click = sel => { const n = document.querySelector(sel); if (n) { n.click(); return true; } return false; };
+    const act = ${JSON.stringify(action)};
+    if (act === 'playpause') {
+      if (click('[data-testid="control-button-playpause"], .ytp-play-button, [aria-label*="Pausar" i], [aria-label*="Pause" i], [aria-label*="Reproducir" i], [aria-label*="Play" i]')) return 'button';
+      if (m) { m.paused ? m.play().catch(() => {}) : m.pause(); return 'media'; }
+      return '';
+    }
+    if (act === 'next' || act === 'prev') {
+      const next = act === 'next';
+      const sels = next
+        ? ['[data-testid="control-button-skip-forward"]', '.ytp-next-button', '[aria-label*="Siguiente" i]', '[aria-label*="Next" i]']
+        : ['[data-testid="control-button-skip-back"]', '.ytp-prev-button', '[aria-label*="Anterior" i]', '[aria-label*="Previous" i]'];
+      for (const sel of sels) if (click(sel)) return 'button';
+      return '';
+    }
+    if (act === 'vol-up' || act === 'vol-down') {
+      if (!m) return '';
+      m.muted = false;
+      m.volume = Math.max(0, Math.min(1, m.volume + (act === 'vol-up' ? .1 : -.1)));
+      return 'media';
+    }
+    if (act === 'mute') { if (!m) return ''; m.muted = !m.muted; return 'media'; }
+    return '';
+  })()`;
+  let how = '';
+  try { how = await w.webContents.executeJavaScript(script, true); } catch {}
+  if (!how && (action === 'next' || action === 'prev' || action === 'playpause')) {
+    // Teclas multimedia del sistema como respaldo para la app.
+    const keyCode = action === 'next' ? 'MediaNextTrack' : action === 'prev' ? 'MediaPreviousTrack' : 'MediaPlayPause';
+    try {
+      w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+      how = 'key';
+    } catch {}
+  }
+  return how ? { ok: true, playback: await mediaPlayback(id) }
+    : { ok: false, error: 'Esa app no dejó controlar la reproducción desde aquí. Ábrela para hacerlo.' };
 }
 
 function createWindow() {
@@ -48,7 +470,8 @@ function createWindow() {
     width: 1326, height: 764, minWidth: 960, minHeight: 540,
     backgroundColor: '#05070b',
     autoHideMenuBar: true,
-    fullscreen: process.argv.includes('--fullscreen'),
+    show: false,
+    fullscreenable: true,
     title: 'Launcher',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -56,18 +479,177 @@ function createWindow() {
       nodeIntegration: false
     }
   });
+  mainWin = win;
+  win.on('closed', () => { if (mainWin === win) mainWin = null; });
   win.setMenuBarVisibility(false);
+  // Los trailers de Media van incrustados desde YouTube; sin Referer el embed
+  // se bloquea al cargar el launcher desde archivo local.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['https://www.youtube-nocookie.com/embed/*'] },
+    (details, callback) => {
+      details.requestHeaders.Referer = 'https://ps5launcher.local/';
+      callback({ requestHeaders: details.requestHeaders });
+    });
+  win.once('ready-to-show', () => {
+    if (process.argv.includes('--fullscreen')) win.setFullScreen(true);
+    win.show();
+    win.focus();
+  });
   win.loadFile('index.html');
 
-  // F11 = pantalla completa
+  // F11 = pantalla completa. Win+G se intercepta mientras el launcher
+  // tiene el foco para que el botón guía no abra Game Bar de Windows;
+  // si Windows lo reserva en algún equipo, el centro de control sigue
+  // abriendo con el botón guía detectado por Gamepad API.
+  // Con juego o app de Media abierta, Win+G / Ctrl+Alt+G abren la
+  // superposición en vez de Game Bar (refreshGuideShortcuts).
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
+    if ((input.meta || input.key === 'Meta') && /^g$/i.test(input.key || '')) e.preventDefault();
   });
 }
 
+ipcMain.handle('window:is-fullscreen', e => BrowserWindow.fromWebContents(e.sender)?.isFullScreen() || false);
+ipcMain.handle('window:toggle-fullscreen', e => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return false;
+  win.setFullScreen(!win.isFullScreen());
+  return win.isFullScreen();
+});
 ipcMain.handle('games:get', () => loadGames());
 ipcMain.handle('games:rescan', () => loadGames(true));
+
+// ---------- Perfil y juegos agregados desde la interfaz ----------
+ipcMain.handle('profile:get', () => ({ ...readProfile(), played: readPlayed() }));
+ipcMain.handle('profile:save', (_e, data) => {
+  const u = activeUser();
+  const name = String(data?.name || u.name || '').trim().slice(0, 40);
+  if (!name) return { ok: false, error: 'Escribe un nombre.' };
+  u.name = name; u.customized = true;
+  if (AVATAR_PRESETS[data?.avatarPreset]) { u.avatarPreset = data.avatarPreset; u.avatar = ''; }
+  saveUsers();
+  return { ok: true, profile: readProfile() };
+});
+ipcMain.handle('game:set-owner', (_e, id, accountKey) => {
+  const user = activeUser();
+  user.gameOwners = user.gameOwners || {};
+  user.gameOwners[String(id || '')] = String(accountKey || '');
+  saveUsers();
+  return { ok: true };
+});
+ipcMain.handle('game:toggle-favorite', (_e, id) => {
+  const user = activeUser();
+  user.favorites = user.favorites || [];
+  const key = String(id || '');
+  const at = user.favorites.indexOf(key);
+  if (at >= 0) user.favorites.splice(at, 1); else user.favorites.push(key);
+  saveUsers();
+  if (cache) for (const g of cache) if (g.id === key) g.favorite = at < 0;
+  return { ok: true, favorite: at < 0 };
+});
+async function pickFile(event, { title, filters }) {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const r = await dialog.showOpenDialog(win, { title, properties: ['openFile'], filters });
+  return r.canceled || !r.filePaths[0] ? '' : r.filePaths[0];
+}
+const IMAGE_FILTERS = [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }];
+ipcMain.handle('profile:avatar', async e => {
+  const src = await pickFile(e, { title: 'Elegir avatar', filters: IMAGE_FILTERS });
+  if (!src) return { ok: false, canceled: true };
+  const u = activeUser();
+  const dest = path.join(app.getPath('userData'), `avatar-${u.id}` + path.extname(src).toLowerCase());
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+  u.avatar = dest; u.avatarPreset = ''; u.customized = true;
+  saveUsers();
+  return { ok: true, profile: readProfile() };
+});
+
+// ---------- Usuarios: crear, elegir, cambiar, borrar ----------
+ipcMain.handle('users:get', () => publicUsers());
+ipcMain.handle('users:create', (_e, data) => {
+  const name = String(data?.name || '').trim().slice(0, 40);
+  if (!name) return { ok: false, error: 'Escribe un nombre para el usuario.' };
+  const store = readUsers();
+  if (store.users.length >= 8) return { ok: false, error: 'Máximo 8 usuarios en esta PC.' };
+  const user = hydrateUser({
+    id: newUserId(), name, createdAt: Date.now(), customized: true,
+    avatarPreset: AVATAR_PRESETS[data?.avatarPreset] ? data.avatarPreset
+      : Object.keys(AVATAR_PRESETS)[store.users.length % Object.keys(AVATAR_PRESETS).length]
+  });
+  store.users.push(user);
+  saveUsers();
+  setActiveUser(user.id);
+  return { ok: true, user: publicUser(user), ...publicUsers() };
+});
+ipcMain.handle('users:switch', (_e, userId) => {
+  const user = setActiveUser(String(userId || ''));
+  if (!user) return { ok: false, error: 'Ese usuario no existe.' };
+  return { ok: true, user: publicUser(user), ...publicUsers() };
+});
+ipcMain.handle('users:delete', (_e, userId) => {
+  const store = readUsers();
+  const id = String(userId || '');
+  if (store.users.length <= 1) return { ok: false, error: 'Debe quedar al menos un usuario.' };
+  const user = store.users.find(u => u.id === id);
+  if (!user) return { ok: false, error: 'Ese usuario no existe.' };
+  store.users = store.users.filter(u => u.id !== id);
+  // Sus cuentas de plataforma, sesiones guardadas y avatar se borran con él.
+  sessions.deleteVault(accounts.accountKeys(id), sessionVaultDir());
+  accounts.deleteUser(id);
+  if (user.avatar) { try { fs.unlinkSync(user.avatar); } catch {} }
+  if (store.activeUserId === id) store.activeUserId = store.users[0].id;
+  saveUsers();
+  setActiveUser(store.activeUserId);
+  return { ok: true, ...publicUsers() };
+});
+ipcMain.handle('game:pick-exe', e => pickFile(e, {
+  title: 'Elegir el ejecutable del juego',
+  filters: process.platform === 'win32'
+    ? [{ name: 'Juegos y accesos', extensions: ['exe', 'bat', 'cmd', 'lnk', 'url'] }, { name: 'Todos', extensions: ['*'] }]
+    : [{ name: 'Todos', extensions: ['*'] }]
+}));
+ipcMain.handle('game:pick-image', e => pickFile(e, { title: 'Elegir imagen', filters: IMAGE_FILTERS }));
+
+function cleanManualInput(data) {
+  const title = String(data?.title || '').trim().slice(0, 80);
+  const exe = String(data?.exe || '').trim();
+  if (!title) return { error: 'Escribe el nombre del juego.' };
+  if (!exe || !fs.existsSync(exe) || !fs.statSync(exe).isFile()) return { error: 'Elige un ejecutable que exista.' };
+  const img = p => (typeof p === 'string' && p && fs.existsSync(p) ? p : '');
+  const args = Array.isArray(data?.args) ? data.args.map(String).slice(0, 20) : [];
+  return { title, exe, args, cwd: path.dirname(exe), coverPath: img(data?.coverPath), heroPath: img(data?.heroPath) };
+}
+ipcMain.handle('game:add', (_e, data) => {
+  const cleanData = cleanManualInput(data);
+  if (cleanData.error) return { ok: false, error: cleanData.error };
+  const list = readManualGames();
+  const id = 'manual-' + (norm(cleanData.title) || 'juego') + '-' + Date.now().toString(36);
+  list.push({ id, ...cleanData });
+  saveManualGames(list);
+  cache = null;
+  return { ok: true, id };
+});
+ipcMain.handle('game:update', (_e, data) => {
+  const list = readManualGames();
+  const i = list.findIndex(g => g.id === data?.id);
+  if (i < 0) return { ok: false, error: 'Ese juego no se agregó desde la interfaz.' };
+  const cleanData = cleanManualInput(data);
+  if (cleanData.error) return { ok: false, error: cleanData.error };
+  list[i] = { id: list[i].id, ...cleanData };
+  saveManualGames(list);
+  cache = null;
+  return { ok: true, id: list[i].id };
+});
+ipcMain.handle('game:remove', (_e, id) => {
+  const list = readManualGames();
+  const next = list.filter(g => g.id !== id);
+  if (next.length === list.length) return { ok: false, error: 'Ese juego no se agregó desde la interfaz.' };
+  saveManualGames(next);
+  cache = null;
+  return { ok: true };
+});
 ipcMain.handle('system:get', () => {
   try {
     return JSON.parse(fs.readFileSync(SYSTEM, 'utf8'));
@@ -139,7 +721,7 @@ ipcMain.handle('explore:get', async () => {
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') itemsByStore[stores[index]] = result.value;
     else {
-      errors[stores[index]] = result.reason?.message || 'No se pudo cargar la tienda.';
+      errors[stores[index]] = 'Sin conexión con la tienda.';
       console.warn(`No se pudieron cargar novedades de ${stores[index]}: ${errors[stores[index]]}`);
     }
   });
@@ -226,7 +808,7 @@ ipcMain.handle('store:deals:get', async () => {
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') itemsByStore[stores[index]] = result.value;
     else {
-      errors[stores[index]] = result.reason?.message || 'No se pudieron cargar las ofertas.';
+      errors[stores[index]] = 'Sin conexión con la tienda.';
       console.warn(`No se pudieron cargar ofertas de ${stores[index]}: ${errors[stores[index]]}`);
     }
   });
@@ -245,35 +827,127 @@ ipcMain.handle('explore:open', async (_e, item) => {
   return { ok: true };
 });
 
+// Antes de jugar/descargar, la sesión de la plataforma pasa a ser la de
+// la cuenta del usuario activo en esa plataforma.
+async function prepareSession(g, owner) {
+  const user = activeUser();
+  const platform = owner?.store || g.store;
+  const account = accounts.getAccount(platform, owner?.accountKey);
+  return sessions.preparePlatformSession({
+    platform, account,
+    accountKey: owner?.accountKey || account?.key,
+    userId: user.id, userName: account?.accountName || user.name,
+    vaultDir: sessionVaultDir(),
+    getState: () => readUsers().platformSessions,
+    saveState: state => { readUsers().platformSessions = state; saveUsers(); }
+  });
+}
+// Qué cuenta abre el juego: la elegida ahora, la guardada de antes, la
+// única que lo tiene, o se pregunta si está en varias.
+function resolveOwner(g, ownerKey) {
+  const owners = g.owners || [];
+  if (!owners.length) return { owner: null };
+  const chosen = owners.find(o => o.accountKey === ownerKey);
+  if (chosen) {
+    const user = activeUser();
+    user.gameOwners = user.gameOwners || {};
+    user.gameOwners[g.id] = chosen.accountKey;
+    saveUsers();
+    g.preferredOwnerKey = chosen.accountKey;
+    return { owner: chosen };
+  }
+  const preferred = owners.find(o => o.accountKey === g.preferredOwnerKey);
+  if (preferred) return { owner: preferred };
+  if (owners.length === 1) return { owner: owners[0] };
+  return { needsOwnerChoice: true, owners };
+}
+
 // Se lanza por id: el renderer nunca manda rutas a ejecutar.
-ipcMain.handle('game:launch', async (_e, id) => {
+ipcMain.handle('game:launch', async (e, id, ownerKey) => {
   const g = (await loadGames()).find(x => x.id === id);
   if (!g) return { ok: false, error: 'Juego no encontrado.' };
   if (g.demo) return { ok: false, error: 'Es un juego de ejemplo. Instala uno desde Steam, Epic o GOG.' };
-  if (g.installed === false) return { ok: false, error: 'Este juego no está instalado.' };
-  if (g.uri) {
-    if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(g.uri)) return { ok: false, error: 'Enlace no permitido.' };
-    await shell.openExternal(g.uri); markPlayed(id); return { ok: true };
+  if (g.installed === false) return { ok: false, error: 'Este juego no está instalado. Descárgalo desde su tienda.' };
+  const resolved = resolveOwner(g, ownerKey);
+  if (resolved.needsOwnerChoice)
+    return { ok: false, needsOwnerChoice: true, owners: resolved.owners };
+  const owner = resolved.owner;
+  const session = await prepareSession(g, owner);
+  if (!session.ok) return { ok: false, needsLogin: !!session.needsLogin, error: session.error };
+  const uri = (owner?.uri && (owner.store === g.store || !g.exe)) ? owner.uri : g.uri;
+  if (uri) {
+    if (!/^(steam|com\.epicgames\.launcher|goggalaxy):/i.test(uri)) return { ok: false, error: 'Enlace no permitido.' };
+    await shell.openExternal(uri); markPlayed(id);
+    runningGame = { id, title: g.title, cover: g.hero || g.cover || g.image || '', uri: true, startedAt: Date.now() };
+    sendMultitaskState(); refreshGuideShortcuts();
+    return { ok: true, notice: session.notice || '', backgroundApps: mediaAppList().filter(a => a.background) };
   }
   if (!g.exe) return { ok: false, error: 'Agrega "exe" o "uri" a este juego en games.json.' };
   if (!fs.existsSync(g.exe)) return { ok: false, error: 'No se encontró: ' + g.exe };
+  const win = BrowserWindow.fromWebContents(e.sender);
   return new Promise(resolve => {
     const child = spawn(g.exe, g.args || [], { detached: true, stdio: 'ignore', cwd: g.cwd || path.dirname(g.exe) });
     child.once('error', err => resolve({ ok: false, error: err.message }));
-    child.once('spawn', () => { child.unref(); markPlayed(id); resolve({ ok: true }); });
+    child.once('spawn', () => {
+      markPlayed(id);
+      runningGame = { id, title: g.title, cover: g.hero || g.cover || g.image || '', pid: child.pid, startedAt: Date.now() };
+      sendMultitaskState(); refreshGuideShortcuts();
+      resolve({ ok: true, notice: session.notice || '', backgroundApps: mediaAppList().filter(a => a.background) });
+      // Al salir del juego se regresa al launcher con el mismo usuario;
+      // la música en segundo plano sigue sonando.
+      child.once('exit', () => {
+        if (runningGame?.pid === child.pid) runningGame = null;
+        sendMultitaskState(); refreshGuideShortcuts();
+        if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+      });
+      child.unref();
+    });
   });
+});
+
+// Descargar un juego de tu biblioteca que no está instalado: primero se
+// cambia a la cuenta dueña y se abre su tienda oficial para instalarlo
+// ahí (Xbox: su tienda, sin descarga directa).
+ipcMain.handle('game:download', async (_e, id, ownerKey) => {
+  const g = (await loadGames()).find(x => x.id === id);
+  if (!g) return { ok: false, error: 'Juego no encontrado.' };
+  if (g.demo) return { ok: false, error: 'Es un juego de ejemplo.' };
+  if (g.installed !== false) return { ok: false, error: 'Este juego ya está instalado.' };
+  const resolved = resolveOwner(g, ownerKey);
+  if (resolved.needsOwnerChoice)
+    return { ok: false, needsOwnerChoice: true, owners: resolved.owners };
+  const owner = resolved.owner;
+  const session = await prepareSession(g, owner);
+  if (!session.ok) return { ok: false, needsLogin: !!session.needsLogin, error: session.error };
+  const uri = owner?.installUri || g.installUri || '';
+  if (!/^(steam|com\.epicgames\.launcher|goggalaxy|ms-windows-store):/i.test(uri))
+    return { ok: false, error: 'Esta plataforma no permite abrir la descarga desde el launcher. Instálalo desde su tienda.' };
+  try {
+    await shell.openExternal(uri);
+    return { ok: true, store: owner?.store || g.store, notice: session.notice || '' };
+  } catch {
+    return { ok: false, error: 'No se pudo abrir la tienda oficial. Revisa que esté instalada en esta PC.' };
+  }
 });
 
 // Tiendas: se abren en una ventana propia (la sesión se conserva entre aperturas).
 const STORES = {
   steam: 'https://store.steampowered.com/',
   epic: 'https://store.epicgames.com/',
-  gog: 'https://www.gog.com/'
+  gog: 'https://www.gog.com/',
+  xbox: 'https://www.xbox.com/es-MX/games/store'
 };
+function restoreParent(parent, wasFullscreen) {
+  if (!parent || parent.isDestroyed()) return;
+  parent.show();
+  if (wasFullscreen && !parent.isFullScreen()) parent.setFullScreen(true);
+  parent.focus();
+}
 function openStoreWindow(parent, url, title) {
+  const wasFullscreen = !!(parent && parent.isFullScreen());
   const w = new BrowserWindow({
     parent, backgroundColor: '#0b0c10', autoHideMenuBar: true, title,
-    fullscreen: !!(parent && parent.isFullScreen()),
+    fullscreen: wasFullscreen,
     webPreferences: { partition: 'persist:stores', contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
@@ -285,6 +959,7 @@ function openStoreWindow(parent, url, title) {
     if (i.key === 'Escape') w.close();
     if (i.alt && i.key === 'ArrowLeft') w.webContents.goBack();
   });
+  w.on('closed', () => restoreParent(parent, wasFullscreen));
 }
 ipcMain.handle('store:open', (e, id) => {
   const url = STORES[id];
@@ -294,5 +969,386 @@ ipcMain.handle('store:open', (e, id) => {
   return { ok: true };
 });
 
-app.whenReady().then(createWindow);
+// ---------- Media: apps de TV/consola y carpetas de medios ----------
+// Todas abren dentro del launcher a pantalla completa, con sesión
+// separada por usuario del launcher, mando adaptado (media-preload.js)
+// y vuelta al launcher con Esc en la raíz o manteniendo B/○.
+// YouTube sirve su versión de TV/consola (leanback), como en PS5: solo
+// se sirve con identidad de TV; con la de PC manda a la web normal.
+// Las demás en PC van por su web oficial, así que el mando se adapta
+// con navegación espacial entre elementos (cruceta/stick, A/×, B/○).
+const YOUTUBE_TV_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Version/5.5 TV Safari/537.36';
+const MEDIA_APPS = {
+  youtube: { name: 'YouTube TV', url: 'https://www.youtube.com/tv', ua: YOUTUBE_TV_UA, partition: 'youtube-tv' },
+  netflix: { name: 'Netflix', url: 'https://www.netflix.com/' },
+  disney: { name: 'Disney+', url: 'https://www.disneyplus.com/' },
+  prime: { name: 'Prime Video', url: 'https://www.primevideo.com/' },
+  max: { name: 'Max', url: 'https://www.max.com/' },
+  spotify: { name: 'Spotify', url: 'https://open.spotify.com/' },
+  twitch: { name: 'Twitch', url: 'https://www.twitch.tv/' },
+  crunchyroll: { name: 'Crunchyroll', url: 'https://www.crunchyroll.com/' },
+  // Canales de TV gratis y legales (guía tipo LG Channels en Media):
+  // cada servicio abre su web oficial en vivo dentro del launcher,
+  // con mando adaptado y sesión separada por usuario. Sin listas piratas.
+  'tv-pluto': { name: 'Pluto TV en vivo', url: 'https://pluto.tv/latam/live-tv' },
+  'tv-vix': { name: 'ViX canales en vivo', url: 'https://vix.com/es/canales' },
+  'tv-tubi': { name: 'Tubi en vivo', url: 'https://tubitv.com/live' },
+  'tv-plex': { name: 'Plex TV en vivo', url: 'https://watch.plex.tv/live-tv' },
+  'tv-canela': { name: 'Canela.TV en vivo', url: 'https://www.canela.tv/' }
+};
+const mediaWins = new Map(); // id -> BrowserWindow
+function openMediaAppWindow(parent, id) {
+  const appDef = MEDIA_APPS[id];
+  const wasFullscreen = !!(parent && parent.isFullScreen());
+  const existing = mediaWins.get(id);
+  if (existing && !existing.isDestroyed()) {
+    mediaState.set(id, { ...mediaState.get(id), background: false });
+    suspendAllMedia(true); setMediaSuspended(id, false);
+    if (wasFullscreen && !existing.isFullScreen()) existing.setFullScreen(true);
+    existing.show(); existing.focus(); sendMultitaskState(); return;
+  }
+  suspendAllMedia(true);
+  const w = new BrowserWindow({
+    parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: appDef.name,
+    fullscreen: wasFullscreen,
+    webPreferences: {
+      partition: 'persist:' + (appDef.partition || 'media-' + id) + '-' + activeUser().id,
+      preload: path.join(__dirname, 'media-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      // En segundo plano la música no se pausa ni se congela.
+      backgroundThrottling: false
+    }
+  });
+  mediaWins.set(id, w);
+  mediaState.set(id, { background: false, title: appDef.name });
+  sendMultitaskState(); refreshGuideShortcuts();
+  if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
+  w.setMenuBarVisibility(false);
+  if (appDef.ua) w.webContents.setUserAgent(appDef.ua);
+  w.loadURL(appDef.url, appDef.ua ? { userAgent: appDef.ua } : undefined);
+  w.webContents.setWindowOpenHandler(({ url: target }) => {
+    w.loadURL(target, appDef.ua ? { userAgent: appDef.ua } : undefined);
+    return { action: 'deny' };
+  });
+  w.webContents.on('before-input-event', (ev, i) => {
+    if (i.type !== 'keyDown') return;
+    // YouTube TV maneja su propio regreso con mando nativo: un toque
+    // de B/Esc vuelve del video a la pantalla principal/buscar dentro
+    // de YouTube, sin salir del launcher por accidente. Salir es
+    // mantener B (segundo plano) o el botón guía.
+    if (id === 'youtube' && i.key === 'Escape') return;
+    if (i.key === 'Escape' || i.key === 'BrowserBack') {
+      ev.preventDefault();
+      // Un toque de B/Esc solo regresa dentro de la app; salir al
+      // launcher exige mantener B (acción close del puente de mando).
+      if (w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack();
+    }
+  });
+  // YouTube TV: sin cajas negras detrás de textos ni subtítulos.
+  const cleanYouTubeText = () => {
+    if (!/youtube\.com|google\.com/.test(w.webContents.getURL())) return;
+    w.webContents.insertCSS(`
+      yt-formatted-string, .yt-core-attributed-string, [class*="title"], [class*="Title"],
+      [class*="metadata"], [class*="Metadata"] { background: transparent !important; }
+      .ytp-caption-window-bottom, .ytp-caption-window-top, .caption-window {
+        background: transparent !important; box-shadow: none !important; }
+      .ytp-caption-segment {
+        background: rgba(0,0,0,.28) !important; border-radius: 6px !important;
+        text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.65) !important; }
+    `).catch(() => {});
+  };
+  w.webContents.on('dom-ready', cleanYouTubeText);
+  w.webContents.on('did-finish-load', cleanYouTubeText);
+  w.on('closed', () => {
+    if (mediaWins.get(id) === w) mediaWins.delete(id);
+    mediaState.delete(id);
+    sendMultitaskState(); refreshGuideShortcuts();
+    // Si se cerró desde la superposición, el foco ya lo decide ella.
+    if (!overlayWin?.isVisible()) restoreParent(parent, wasFullscreen);
+  });
+}
+// Teclas del mando que manda media-preload.js, inyectadas en la app.
+ipcMain.on('media:gamepad', (e, action) => {
+  const w = [...mediaWins.values()].find(win => !win.isDestroyed() && win.webContents === e.sender);
+  if (!w) return;
+  const id = [...mediaWins.entries()].find(([, win]) => win === w)?.[0];
+  if (action === 'guide') { showOverlay({ kind: 'media', id }); return; }
+  if (action === 'background') {
+    // Mantener B: la app sigue en segundo plano (música sonando) y
+    // se vuelve al launcher. Cerrar de verdad es desde la superposición.
+    if (id) sendMediaToBackground(id);
+    return;
+  }
+  if (action === 'close') { w.close(); return; }
+  const keyCode = { Up: 'Up', Down: 'Down', Left: 'Left', Right: 'Right', Return: 'Return', Escape: 'Escape', PageUp: 'PageUp', PageDown: 'PageDown', Tab: 'Tab', Space: 'Space' }[action];
+  if (!keyCode) return;
+  w.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+  w.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+});
+ipcMain.handle('media:open-app', (e, id) => {
+  if (!MEDIA_APPS[id]) return { ok: false, error: 'App de media no válida.' };
+  openMediaAppWindow(BrowserWindow.fromWebContents(e.sender), id);
+  return { ok: true };
+});
+const MEDIA_FOLDERS = { videos: 'videos', music: 'music', pictures: 'pictures', downloads: 'downloads' };
+function mediaFolderPath(id) {
+  const key = MEDIA_FOLDERS[id];
+  if (!key) return '';
+  try { return app.getPath(key); } catch { return ''; }
+}
+ipcMain.handle('media:open-folder', async (_e, id) => {
+  const dir = mediaFolderPath(id);
+  if (!dir) return { ok: false, error: 'Carpeta no válida.' };
+  fs.mkdirSync(dir, { recursive: true });
+  const err = await shell.openPath(dir);
+  return err ? { ok: false, error: err } : { ok: true };
+});
+ipcMain.handle('media:folder-counts', () => {
+  const out = {};
+  for (const id of Object.keys(MEDIA_FOLDERS)) {
+    const dir = mediaFolderPath(id);
+    try { out[id] = dir ? fs.readdirSync(dir).filter(n => !n.startsWith('.')).length : 0; }
+    catch { out[id] = 0; }
+  }
+  return out;
+});
+
+const MEDIA_EXTENSIONS = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'],
+  video: ['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v'],
+  audio: ['mp3', 'flac', 'ogg', 'opus', 'm4a', 'aac', 'wav']
+};
+function mediaKind(name) {
+  const ext = path.extname(name).slice(1).toLowerCase();
+  for (const [kind, exts] of Object.entries(MEDIA_EXTENSIONS)) if (exts.includes(ext)) return kind;
+  return 'file';
+}
+function listMediaFiles(dir, depth = 0, out = []) {
+  if (depth > 2 || out.length >= 300) return out;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
+    if (out.length >= 300 || entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) listMediaFiles(full, depth + 1, out);
+    else if (entry.isFile()) {
+      let stat = null;
+      try { stat = fs.statSync(full); } catch {}
+      out.push({
+        name: entry.name, path: full, url: pathToFileURL(full).href,
+        kind: mediaKind(entry.name), size: stat?.size || 0, modified: stat?.mtimeMs || 0
+      });
+    }
+  }
+  return out;
+}
+ipcMain.handle('media:list-folder', (_e, id) => {
+  const dir = mediaFolderPath(id);
+  if (!dir) return { ok: false, error: 'Carpeta no válida.', items: [] };
+  fs.mkdirSync(dir, { recursive: true });
+  const items = listMediaFiles(dir).sort((a, b) => b.modified - a.modified);
+  return { ok: true, folder: dir, items };
+});
+ipcMain.handle('media:open-file', async (_e, filePath) => {
+  const target = path.resolve(String(filePath || ''));
+  const allowed = Object.keys(MEDIA_FOLDERS).map(mediaFolderPath).filter(Boolean)
+    .some(dir => target === dir || target.startsWith(path.resolve(dir) + path.sep));
+  if (!allowed || !fs.existsSync(target)) return { ok: false, error: 'Archivo no permitido o no encontrado.' };
+  const err = await shell.openPath(target);
+  return err ? { ok: false, error: err } : { ok: true };
+});
+
+// ---------- Multitarea: superposición, segundo plano, mini reproductor ----------
+ipcMain.handle('multitask:state', () => multitaskState());
+ipcMain.handle('multitask:show-overlay', (_e, returnTo) => { showOverlay(returnTo); return { ok: true }; });
+ipcMain.handle('overlay:action', async (_e, action, id) => {
+  switch (action) {
+    case 'resume':
+      hideOverlay(); resumeReturn(); return { ok: true };
+    case 'home':
+      overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
+      if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('multitask:navigate', 'home');
+      return { ok: true };
+    case 'media-home':
+      overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
+      if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('multitask:navigate', 'media');
+      return { ok: true };
+    case 'open-media': {
+      if (!MEDIA_APPS[id]) return { ok: false, error: 'App de media no válida.' };
+      overlayReturn = null; hideOverlay();
+      openMediaAppWindow(mainWin, id);
+      return { ok: true };
+    }
+    case 'background-media':
+      // Sigue sonando detrás; la superposición se queda para seguir
+      // usando el mini reproductor o volver al juego.
+      if (!sendMediaToBackground(id, { focusHome: false }))
+        return { ok: false, error: 'Esa app ya no está abierta.' };
+      if (overlayReturn?.kind === 'media' && overlayReturn.id === id)
+        overlayReturn = runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
+      return { ok: true, state: await multitaskState() };
+    case 'close-media': {
+      const w = mediaWins.get(id);
+      if (!w || w.isDestroyed()) return { ok: false, error: 'Esa app ya no está abierta.' };
+      w.close();
+      return { ok: true, state: await multitaskState() };
+    }
+    case 'playpause': case 'next': case 'prev':
+    case 'vol-up': case 'vol-down': case 'mute': {
+      const r = await mediaControl(id, action);
+      return { ...r, state: await multitaskState() };
+    }
+    case 'refresh':
+      return { ok: true, state: await multitaskState() };
+    default:
+      return { ok: false, error: 'Acción no válida.' };
+  }
+});
+
+// ---------- Ajustes del sistema operativo (shell) ----------
+function run(cmd, args) {
+  return new Promise(resolve => {
+    execFile(cmd, args, { timeout: 6000 }, (err, stdout) =>
+      resolve({ ok: !err, out: String(stdout || '').trim(), error: err ? err.message : '' }));
+  });
+}
+function runDetached(cmd, args) {
+  return new Promise(resolve => {
+    try {
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      child.once('error', err => resolve({ ok: false, error: err.message }));
+      child.once('spawn', () => { child.unref(); resolve({ ok: true }); });
+    } catch (err) { resolve({ ok: false, error: err.message }); }
+  });
+}
+async function linuxVolume() {
+  const wp = await run('wpctl', ['get-volume', '@DEFAULT_AUDIO_SINK@']);
+  if (wp.ok) {
+    const m = wp.out.match(/Volume:\s*([\d.]+)(\s*\[MUTED\])?/);
+    if (m) return { percent: Math.round(parseFloat(m[1]) * 100), muted: !!m[2], tool: 'wpctl' };
+  }
+  const pa = await run('pactl', ['get-sink-volume', '@DEFAULT_SINK@']);
+  if (pa.ok) {
+    const m = pa.out.match(/(\d+)%/);
+    const mute = await run('pactl', ['get-sink-mute', '@DEFAULT_SINK@']);
+    if (m) return { percent: Number(m[1]), muted: /yes/i.test(mute.out), tool: 'pactl' };
+  }
+  return null;
+}
+ipcMain.handle('os:info', async () => {
+  const displays = screen.getAllDisplays().map(d => ({
+    width: d.size.width, height: d.size.height,
+    scale: d.scaleFactor, refresh: d.displayFrequency || 0,
+    primary: d.id === screen.getPrimaryDisplay().id
+  }));
+  const nets = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const n of list || []) {
+      if (n.internal || n.family !== 'IPv4') continue;
+      nets.push({ name, address: n.address });
+    }
+  }
+  let storage = null;
+  try {
+    const st = fs.statfsSync(os.homedir());
+    storage = { free: st.bavail * st.bsize, total: st.blocks * st.bsize };
+  } catch {}
+  return {
+    storage,
+    platform: process.platform,
+    platformName: process.platform === 'win32' ? 'Windows' : process.platform === 'linux' ? 'Linux' : process.platform,
+    hostname: os.hostname(),
+    release: os.release(),
+    online: net.online,
+    networks: nets,
+    displays,
+    volume: process.platform === 'linux' ? await linuxVolume()
+      : process.platform === 'win32' ? { percent: null, muted: null, windowsKeys: true } : null
+  };
+});
+// Solo acciones de una lista blanca: el renderer nunca manda comandos.
+ipcMain.handle('os:action', async (e, action) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const isWin = process.platform === 'win32';
+  const isLinux = process.platform === 'linux';
+  const openSettings = async (winUri, linuxCmds) => {
+    if (isWin) { await shell.openExternal(winUri); return { ok: true }; }
+    if (isLinux) {
+      for (const [cmd, args] of linuxCmds) {
+        const r = await runDetached(cmd, args);
+        if (r.ok) return { ok: true };
+      }
+      return { ok: false, error: 'No se encontró el panel de ajustes de tu Linux.' };
+    }
+    return { ok: false, error: 'Este sistema no permite abrir esos ajustes desde el launcher.' };
+  };
+  switch (action) {
+    case 'open-display-settings':
+      return openSettings('ms-settings:display', [['gnome-control-center', ['display']], ['systemsettings', ['kcm_kscreen']], ['xfce4-display-settings', []]]);
+    case 'open-sound-settings':
+      return openSettings('ms-settings:sound', [['gnome-control-center', ['sound']], ['systemsettings', ['kcm_pulseaudio']], ['pavucontrol', []]]);
+    case 'open-network-settings':
+      return openSettings('ms-settings:network', [['gnome-control-center', ['network']], ['systemsettings', ['kcm_networkmanagement']], ['nm-connection-editor', []]]);
+    case 'open-bluetooth-settings':
+      return openSettings('ms-settings:bluetooth', [['gnome-control-center', ['bluetooth']], ['systemsettings', ['kcm_bluetooth']], ['blueman-manager', []]]);
+    case 'open-system-settings':
+      return openSettings('ms-settings:', [['gnome-control-center', []], ['systemsettings', []], ['xfce4-settings-manager', []]]);
+    case 'volume-up':
+    case 'volume-down':
+    case 'volume-mute': {
+      if (isWin) {
+        // Teclas multimedia fijas de Windows, sin abrir Ajustes y sin
+        // comandos que vengan del renderer.
+        const vk = action === 'volume-up' ? '0xAF' : action === 'volume-down' ? '0xAE' : '0xAD';
+        const script = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, System.UIntPtr dwExtraInfo);' -Name Native -Namespace Win32; "
+          + `[Win32.Native]::keybd_event(${vk},0,0,[System.UIntPtr]::Zero); [Win32.Native]::keybd_event(${vk},0,2,[System.UIntPtr]::Zero)`;
+        const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
+        return r.ok ? { ok: true, volume: { percent: null, muted: null, windowsKeys: true } }
+          : { ok: false, error: 'No se pudo cambiar el volumen en Windows.' };
+      }
+      if (!isLinux) return { ok: false, error: 'Este sistema no permite cambiar el volumen desde el launcher.' };
+      const delta = action === 'volume-up' ? '5%+' : action === 'volume-down' ? '5%-' : null;
+      const wp = delta
+        ? await run('wpctl', ['set-volume', '-l', '1.0', '@DEFAULT_AUDIO_SINK@', delta])
+        : await run('wpctl', ['set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle']);
+      if (wp.ok) return { ok: true, volume: await linuxVolume() };
+      const pa = delta
+        ? await run('pactl', ['set-sink-volume', '@DEFAULT_SINK@', action === 'volume-up' ? '+5%' : '-5%'])
+        : await run('pactl', ['set-sink-mute', '@DEFAULT_SINK@', 'toggle']);
+      if (pa.ok) return { ok: true, volume: await linuxVolume() };
+      return { ok: false, error: 'No se pudo cambiar el volumen en este Linux.' };
+    }
+    case 'suspend':
+      if (isWin) return runDetached('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+      if (isLinux) return runDetached('systemctl', ['suspend']);
+      return { ok: false, error: 'Suspender no está disponible en este sistema.' };
+    case 'restart':
+      if (isWin) return runDetached('shutdown.exe', ['/r', '/t', '0']);
+      if (isLinux) return runDetached('systemctl', ['reboot']);
+      return { ok: false, error: 'Reiniciar no está disponible en este sistema.' };
+    case 'shutdown':
+      if (isWin) return runDetached('shutdown.exe', ['/s', '/t', '0']);
+      if (isLinux) return runDetached('systemctl', ['poweroff']);
+      return { ok: false, error: 'Apagar no está disponible en este sistema.' };
+    case 'exit-desktop':
+      // Salir del shell: se cierra el launcher y queda el escritorio.
+      setTimeout(() => app.quit(), 150);
+      return { ok: true };
+    case 'minimize':
+      if (win) { win.setFullScreen(false); win.minimize(); }
+      return { ok: true };
+    default:
+      return { ok: false, error: 'Acción no válida.' };
+  }
+});
+
+app.whenReady().then(async () => {
+  // Widevine se instala/actualiza antes de abrir ventanas para que
+  // Spotify y Netflix puedan reproducir desde la primera vez. Si no
+  // hay internet o falla, el launcher abre igual y las apps avisan.
+  try { await components?.whenReady(); } catch {}
+  createWindow();
+});
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch {} });
 app.on('window-all-closed', () => app.quit());

@@ -8,7 +8,7 @@
     "start:full": "electron . --fullscreen"
   },
   "devDependencies": {
-    "electron": "^33.0.0"
+    "electron": "github:castlabs/electron-releases#v45.5.0+wvcus"
   },
   "dependencies": {
     "hls.js": "^1.7.3"
