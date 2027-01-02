@@ -5,14 +5,20 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const topActions = [...document.querySelectorAll('#top .right > button.ico')];
 
-  // Escala toda la UI a partir del diseño de 1326px de ancho
+  // Escala toda la UI a partir del diseño de 1326×764, ocupando SIEMPRE
+  // toda la ventana sin franjas: la escala la manda el lado que limita y
+  // el lienzo crece en el otro (los fondos inset:0 y lo anclado a los
+  // bordes se estiran; el centro sigue centrado). Nada se recorta ni se
+  // deforma, en pantalla completa o en ventana. Mismo ajuste en boot.js
+  // para que el arranque/selector ya nazca a pantalla completa.
   const REF_H = 764;
   function fit() {
     const z = Math.min(innerWidth / REF_W, innerHeight / REF_H);
     document.body.style.zoom = z;
-    document.body.style.height = REF_H + 'px';
-    document.body.style.marginLeft = Math.max(0, (innerWidth / z - REF_W) / 2) + 'px';
-    document.body.style.marginTop = Math.max(0, (innerHeight / z - REF_H) / 2) + 'px';
+    document.body.style.width = (innerWidth / z) + 'px';
+    document.body.style.height = (innerHeight / z) + 'px';
+    document.body.style.marginLeft = '0px';
+    document.body.style.marginTop = '0px';
   }
   addEventListener('resize', fit); fit();
 

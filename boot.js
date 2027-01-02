@@ -5,6 +5,19 @@
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || localStorage.getItem('reduceMotion') === 'on';
 
+  // Lienzo a toda la ventana desde el primer fotograma (sin franjas
+  // laterales en el arranque ni en el selector de usuario): misma
+  // escala que renderer.js, el lienzo crece en el lado que sobra.
+  function fitCanvas() {
+    const z = Math.min(innerWidth / 1326, innerHeight / 764);
+    document.body.style.zoom = z;
+    document.body.style.width = (innerWidth / z) + 'px';
+    document.body.style.height = (innerHeight / z) + 'px';
+    document.body.style.marginLeft = '0px';
+    document.body.style.marginTop = '0px';
+  }
+  addEventListener('resize', fitCanvas); fitCanvas();
+
   // ---------- Partículas ambientales del menú ----------
   const ambient = document.createElement('canvas');
   ambient.id = 'ambient-particles';

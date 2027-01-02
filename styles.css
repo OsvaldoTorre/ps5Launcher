@@ -682,11 +682,11 @@ body[data-tab="games"][data-selection="library"][data-zone="library"] #viewport{
 #sortlabel{margin-left:0}
 
 /* ---------- Inicio animado y partículas (recreado desde cero) ---------- */
-#ambient-particles{position:absolute;inset:0;width:1326px;height:764px;pointer-events:none;z-index:0}
+#ambient-particles{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 #boot{position:absolute;inset:0;z-index:100;background:#000;overflow:hidden;
   transition:opacity .7s ease}
 #boot.boot-out{opacity:0;pointer-events:none}
-#boot-canvas{position:absolute;inset:0;width:1326px;height:764px}
+#boot-canvas{position:absolute;inset:0;width:100%;height:100%}
 .boot-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px}
 .boot-shapes{filter:drop-shadow(0 0 18px rgba(140,190,255,.75));animation:boot-shapes-in 1.6s .25s both cubic-bezier(.2,.8,.2,1)}
 .boot-shape{stroke-dasharray:160;stroke-dashoffset:160;animation:boot-draw 1.5s .3s both ease}
