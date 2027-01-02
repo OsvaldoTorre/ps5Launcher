@@ -247,13 +247,73 @@ let overlayReturn = null; // { kind: 'media'|'game'|'launcher'|'web', id }
 // mando que Media (media-preload.js): foco por secciones, cursor virtual
 // con imán, teclado en pantalla y desplegables/formularios con mando.
 // Única excepción: YouTube TV, que ya trae mando nativo.
-const webWins = new Map(); // id -> { win, kind, title }
+const webWins = new Map(); // id -> { win, kind, title, url, userId }
 let webSeq = 0;
 function registerWebWindow(win, info = {}) {
   const id = 'web-' + (++webSeq);
-  webWins.set(id, { win, kind: info.kind || 'web', title: info.title || '' });
+  webWins.set(id, {
+    win, kind: info.kind || 'web', title: info.title || '',
+    url: info.url || '', userId: activeUser().id
+  });
   win.on('closed', () => webWins.delete(id));
   return id;
+}
+// Dominio del sitio (epicgames.com para store.epicgames.com): es el
+// alcance al borrar datos de una página, ni más ni menos.
+function siteDomain(hostname) {
+  const parts = String(hostname || '').toLowerCase().split('.').filter(Boolean);
+  if (parts.length <= 2) return parts.join('.');
+  const twoLevel = ['co.uk', 'com.mx', 'com.br', 'com.ar', 'co.jp', 'com.au'];
+  return twoLevel.includes(parts.slice(-2).join('.'))
+    ? parts.slice(-3).join('.') : parts.slice(-2).join('.');
+}
+function webWindowInfo(id, entry) {
+  if (!entry || entry.win.isDestroyed()) return null;
+  let host = '', site = '';
+  try {
+    const u = new URL(entry.win.webContents.getURL() || entry.url);
+    host = u.hostname; site = siteDomain(host);
+  } catch {}
+  return { id, kind: entry.kind, title: entry.title || entry.win.getTitle() || '', host, site };
+}
+// Borra cookies y datos SOLO de ese sitio (p. ej. epicgames.com) en la
+// sesión de esa ventana: sirve para reintentar la fecha de nacimiento
+// si se puso mal y la página ya no deja ver. No toca otras tiendas,
+// apps de Media ni usuarios (cada quien tiene su partición).
+async function clearWebSiteData(entry) {
+  const win = entry?.win;
+  if (!win || win.isDestroyed()) return { ok: false, error: 'Esa página ya no está abierta.' };
+  const current = win.webContents.getURL() || entry.url;
+  let url;
+  try { url = new URL(current); } catch { return { ok: false, error: 'No se pudo identificar la página.' }; }
+  const site = siteDomain(url.hostname);
+  if (!site) return { ok: false, error: 'No se pudo identificar la página.' };
+  const ses = win.webContents.session;
+  // Cookies de todo el dominio (la de edad suele ir en .epicgames.com).
+  try {
+    const cookies = await ses.cookies.get({});
+    await Promise.all(cookies
+      .filter(c => {
+        const d = String(c.domain || '').replace(/^\./, '').toLowerCase();
+        return d === site || d.endsWith('.' + site);
+      })
+      .map(c => ses.cookies.remove(
+        'https://' + String(c.domain).replace(/^\./, '') + (c.path || '/'), c.name).catch(() => {})));
+  } catch {}
+  // Almacenamiento del origen actual, del inicial y del dominio raíz.
+  const origins = new Set([url.origin, 'https://' + site, 'https://www.' + site]);
+  try { if (entry.url) origins.add(new URL(entry.url).origin); } catch {}
+  for (const origin of origins) {
+    try {
+      await ses.clearStorageData({
+        origin,
+        storages: ['appcache', 'cookies', 'filesystem', 'indexdb', 'localstorage',
+          'shadercache', 'websql', 'serviceworkers', 'cachestorage']
+      });
+    } catch {}
+  }
+  try { await ses.flushStorageData(); } catch {}
+  return { ok: true, site, reloadUrl: entry.url || current };
 }
 function setWebSuspended(id, on) {
   const entry = webWins.get(id);
@@ -313,10 +373,20 @@ async function mediaPlayback(id) {
 }
 async function multitaskState() {
   const apps = mediaAppList();
-  for (const a of apps) a.playback = await mediaPlayback(a.id);
+  // Sin esperar para siempre a una app ocupada: la superposición
+  // debe abrir al instante aunque Spotify/Netflix esté cargando.
+  for (const a of apps) a.playback = await Promise.race([
+    mediaPlayback(a.id),
+    new Promise(r => setTimeout(() => r(null), 700))
+  ]);
+  const webEntry = overlayReturn?.kind === 'web'
+    ? [overlayReturn.id, webWins.get(overlayReturn.id)] : null;
+  const fgWeb = foregroundWeb();
   return {
     game: runningGame ? { id: runningGame.id, title: runningGame.title, cover: runningGame.cover || '', uri: !!runningGame.uri } : null,
     apps,
+    web: (webEntry && webWindowInfo(webEntry[0], webEntry[1]))
+      || (fgWeb ? webWindowInfo(fgWeb.id, fgWeb) : null),
     returnTo: overlayReturn,
     platform: process.platform
   };
@@ -396,11 +466,14 @@ function suspendAllMedia(on) {
 // Fondo congelado con la superposición abierta: ni el launcher ni las
 // apps de Media reciben mando o teclado hasta cerrarla.
 function setBackgroundFocusable(focusable) {
-  try { if (mainWin && !mainWin.isDestroyed()) mainWin.setFocusable(focusable); } catch {}
-  for (const w of mediaWins.values())
-    try { if (!w.isDestroyed()) w.setFocusable(focusable); } catch {}
-  for (const { win } of webWins.values())
-    try { if (!win.isDestroyed()) win.setFocusable(focusable); } catch {}
+  // OJO: no usar setFocusable(false). En Windows eso desactiva el
+  // launcher y el sistema trae al frente la app anterior (VS Code),
+  // con la superposición visible abajo pero sin foco de mando. El
+  // fondo se congela por suspensión: Media/web reciben
+  // 'media:suspend' y el launcher ignora mando/teclado mientras la
+  // superposición está abierta.
+  if (mainWin && !mainWin.isDestroyed())
+    try { mainWin.webContents.send('overlay:visibility', !focusable); } catch {}
 }
 async function showOverlay(returnTo) {
   suspendAllMedia(true);
@@ -415,13 +488,40 @@ async function showOverlay(returnTo) {
       : runningGame ? { kind: 'game', id: runningGame.id } : { kind: 'launcher' };
   }
   const w = createOverlayWindow();
-  const display = screen.getPrimaryDisplay();
+  const backWin0 = overlayReturn?.kind === 'web' ? webWins.get(overlayReturn.id)?.win
+    : overlayReturn?.kind === 'media' ? mediaWins.get(overlayReturn.id) : mainWin;
+  const display = backWin0 && !backWin0.isDestroyed()
+    ? screen.getDisplayMatching(backWin0.getBounds()) : screen.getPrimaryDisplay();
   w.setBounds(display.bounds);
   if (w.webContents.isLoading()) await new Promise(r => w.webContents.once('did-finish-load', r));
   w.webContents.send('overlay:state', await multitaskState());
+  w.webContents.send('overlay:show');
+  // Al frente de verdad y con foco de mando inmediato: primero la
+  // ventana de fondo (launcher/app) visible, luego la superposición
+  // encima de todo. Sin esto, Windows dejaba VS Code al frente y la
+  // superposición se veía abajo sin poder controlarla.
+  const backWin = overlayReturn?.kind === 'web' ? webWins.get(overlayReturn.id)?.win
+    : overlayReturn?.kind === 'media' ? mediaWins.get(overlayReturn.id) : mainWin;
+  try { app.focus({ steal: true }); } catch {}
+  if (backWin && !backWin.isDestroyed() && overlayReturn?.kind !== 'game') {
+    backWin.show();
+    try { backWin.moveTop(); } catch {}
+  }
+  w.setAlwaysOnTop(true, 'screen-saver');
   w.show();
+  try { w.moveTop(); } catch {}
   w.focus();
   w.webContents.focus();
+  // Windows a veces niega el primer foco (prevención de robo de
+  // foco): se reintenta un par de veces mientras siga abierta.
+  for (const delay of [60, 180]) setTimeout(() => {
+    if (!w.isDestroyed() && w.isVisible() && !w.isFocused()) {
+      try { app.focus({ steal: true }); } catch {}
+      try { w.moveTop(); } catch {}
+      w.focus();
+      w.webContents.focus();
+    }
+  }, delay);
 }
 function hideOverlay() {
   if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
@@ -437,7 +537,7 @@ function toggleOverlay(returnTo) {
   // en la ventana con foco, o botón guía y ms-gamingoverlay): sin
   // esto abría y cerraba al instante y parecía que no hacía nada.
   const now = Date.now();
-  if (now - lastOverlayToggleAt < 450) return;
+  if (now - lastOverlayToggleAt < 750) return;
   lastOverlayToggleAt = now;
   if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
     suspendAllMedia(true);
@@ -695,7 +795,8 @@ function createWindow() {
           s.id = 'launcher-clean-bg';
           s.textContent = '.ytp-chrome-bottom,.ytp-chrome-top,.ytp-large-play-button,' +
             '.ytp-ce-element,.ytp-pause-overlay,.ytp-watermark,.ytp-gradient-bottom,' +
-            '.ytp-gradient-top,.ytp-spinner,.ytp-endscreen-content{display:none!important}';
+            '.ytp-gradient-top,.ytp-spinner,.ytp-endscreen-content,.ytp-cards-teaser,' +
+            '.ytp-paid-content-overlay,.ytp-show-cards-title,.ytp-title,.ytp-share-button{display:none!important}';
           document.head.appendChild(s);
         }
         try {
@@ -707,11 +808,15 @@ function createWindow() {
               try { navigator.mediaSession.setActionHandler(a, null); } catch {}
           }
         } catch {}
-        return true;
-      })()`, true).catch(() => {});
+        const v = document.querySelector('video');
+        return !!(v && !v.paused && v.currentTime > 0 && v.readyState >= 2);
+      })()`, true).then(playing => {
+        if (playing && !win.isDestroyed())
+          win.webContents.send('media-trailer:playing', true);
+      }).catch(() => {});
     }
   };
-  const trailerCleaner = setInterval(cleanTrailerFrame, 1500);
+  const trailerCleaner = setInterval(cleanTrailerFrame, 700);
   win.on('closed', () => clearInterval(trailerCleaner));
 
   // F11 = pantalla completa (y se guarda para el próximo arranque).
@@ -1161,20 +1266,35 @@ function restoreParent(parent, wasFullscreen) {
   if (wasFullscreen && !parent.isFullScreen()) parent.setFullScreen(true);
   parent.focus();
 }
+// Tiendas con sesión separada por usuario del launcher (como Media):
+// borrar datos/caché de un usuario no toca al otro. La partición
+// antigua compartida pasa al primer usuario que abre una tienda.
+function storePartition(userId = activeUser().id) {
+  const safe = String(userId).replace(/[^a-z0-9-]/gi, '-');
+  const name = 'stores-' + safe;
+  try {
+    const base = path.join(app.getPath('userData'), 'Partitions');
+    const dest = path.join(base, name), legacy = path.join(base, 'stores');
+    if (!fs.existsSync(dest) && fs.existsSync(legacy)
+        && ![...webWins.values()].some(e => e.kind === 'store' && !e.win.isDestroyed()))
+      fs.renameSync(legacy, dest);
+  } catch {}
+  return 'persist:' + name;
+}
 function openStoreWindow(parent, url, title) {
   const wasFullscreen = !!(parent && parent.isFullScreen());
   const w = new BrowserWindow({
     parent, backgroundColor: '#0b0c10', autoHideMenuBar: true, title,
     fullscreen: wasFullscreen,
     webPreferences: {
-      partition: 'persist:stores', contextIsolation: true, nodeIntegration: false, sandbox: true,
+      partition: storePartition(), contextIsolation: true, nodeIntegration: false, sandbox: true,
       // Mismo control web con mando que Media: Novedades, ofertas y
       // gratis abren la tienda oficial y se navega con mando, con
       // desplegables y formularios (fecha de nacimiento) incluidos.
       preload: path.join(__dirname, 'media-preload.js')
     }
   });
-  registerWebWindow(w, { kind: 'store', title });
+  registerWebWindow(w, { kind: 'store', title, url });
   if (parent && !parent.isFullScreen()) w.setBounds(parent.getBounds());
   w.setMenuBarVisibility(false);
   w.loadURL(url);
@@ -1230,6 +1350,55 @@ const MEDIA_APPS = {
   'tv-canela': { name: 'Canela.TV en vivo', url: 'https://www.canela.tv/' }
 };
 const mediaWins = new Map(); // id -> BrowserWindow
+// ---------- Borrar caché del navegador del launcher ----------
+// Caché ≠ datos: se borra la caché HTTP/de código de las particiones
+// pedidas, sin cerrar sesiones ni borrar cookies. Alcances: todo el
+// navegador (todas las apps, tiendas y usuarios), solo este usuario,
+// o una app de este usuario.
+function mediaPartition(id, userId) {
+  const appDef = MEDIA_APPS[id];
+  return 'persist:' + (appDef.partition || 'media-' + id) + '-' + userId;
+}
+function partitionsForUser(userId) {
+  const safe = String(userId).replace(/[^a-z0-9-]/gi, '-');
+  return [
+    'persist:stores-' + safe,
+    ...['steam', 'epic', 'gog', 'xbox'].map(p => `persist:accounts-${safe}-${p}`),
+    ...Object.keys(MEDIA_APPS).map(id => mediaPartition(id, userId))
+  ];
+}
+async function clearSessionCache(ses) {
+  await ses.clearCache();
+  try { await ses.clearCodeCaches({ urls: [] }); } catch {}
+  try { await ses.clearStorageData({ storages: ['cachestorage', 'shadercache'] }); } catch {}
+}
+ipcMain.handle('cache:clear', async (_e, scope) => {
+  const kind = scope?.kind;
+  let partitions = [], includeDefault = false;
+  if (kind === 'all') {
+    includeDefault = true;
+    const names = new Set();
+    try {
+      for (const name of fs.readdirSync(path.join(app.getPath('userData'), 'Partitions')))
+        names.add('persist:' + name);
+    } catch {}
+    for (const u of readUsers().users)
+      partitionsForUser(u.id).forEach(p => names.add(p));
+    partitions = [...names];
+  } else if (kind === 'user') {
+    partitions = partitionsForUser(activeUser().id);
+  } else if (kind === 'app') {
+    if (scope.appId === 'stores') partitions = [storePartition()];
+    else if (MEDIA_APPS[scope.appId]) partitions = [mediaPartition(scope.appId, activeUser().id)];
+    else return { ok: false, error: 'App no válida.' };
+  } else return { ok: false, error: 'Alcance no válido.' };
+  let cleared = 0;
+  if (includeDefault) { await clearSessionCache(session.defaultSession); cleared++; }
+  for (const p of partitions) {
+    try { await clearSessionCache(session.fromPartition(p)); cleared++; } catch {}
+  }
+  return { ok: true, cleared };
+});
 function openMediaAppWindow(parent, id) {
   const appDef = MEDIA_APPS[id];
   const wasFullscreen = !!(parent && parent.isFullScreen());
@@ -1245,7 +1414,7 @@ function openMediaAppWindow(parent, id) {
     parent, backgroundColor: '#0f0f0f', autoHideMenuBar: true, title: appDef.name,
     fullscreen: wasFullscreen,
     webPreferences: {
-      partition: 'persist:' + (appDef.partition || 'media-' + id) + '-' + activeUser().id,
+      partition: mediaPartition(id, activeUser().id),
       preload: path.join(__dirname, 'media-preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
       // En segundo plano la música no se pausa ni se congela.
@@ -1311,7 +1480,7 @@ ipcMain.on('media:gamepad', (e, action) => {
   if (!w) return;
   const id = mediaEntry?.[0];
   if (action === 'guide') {
-    showOverlay(mediaEntry ? { kind: 'media', id } : { kind: 'web', id: webEntry[0] });
+    toggleOverlay(mediaEntry ? { kind: 'media', id } : { kind: 'web', id: webEntry[0] });
     return;
   }
   if (action === 'background') {
@@ -1327,6 +1496,21 @@ ipcMain.on('media:gamepad', (e, action) => {
     return;
   }
   if (action === 'close') { w.close(); return; }
+  // Navegación estilo Edge en Xbox: LT/RT zoom, LB/RB historial.
+  if (action === 'zoom-in' || action === 'zoom-out' || action === 'zoom-reset') {
+    const cur = w.webContents.getZoomFactor();
+    const next = action === 'zoom-reset' ? 1
+      : Math.max(.5, Math.min(2.5, cur + (action === 'zoom-in' ? .1 : -.1)));
+    w.webContents.setZoomFactor(Math.round(next * 100) / 100);
+    return;
+  }
+  if (action === 'nav-back' || action === 'nav-forward') {
+    const hist = w.webContents.navigationHistory;
+    if (action === 'nav-back' && hist.canGoBack()) hist.goBack();
+    else if (action === 'nav-forward' && hist.canGoForward()) hist.goForward();
+    else w.webContents.send('media:page-scroll', action === 'nav-back' ? -1 : 1);
+    return;
+  }
   if ((action === 'next-track' || action === 'prev-track') && mediaEntry) {
     // YouTube TV: siguiente/anterior video es Shift+N / Shift+P.
     const keyCode = action === 'next-track' ? 'N' : 'P';
@@ -1415,6 +1599,7 @@ ipcMain.handle('media:open-file', async (_e, filePath) => {
 // ---------- Multitarea: superposición, segundo plano, mini reproductor ----------
 ipcMain.handle('multitask:state', () => multitaskState());
 ipcMain.handle('multitask:show-overlay', (_e, returnTo) => { showOverlay(returnTo); return { ok: true }; });
+ipcMain.handle('multitask:toggle-overlay', (_e, returnTo) => { toggleOverlay(returnTo); return { ok: true }; });
 ipcMain.handle('overlay:action', async (_e, action, id) => {
   switch (action) {
     case 'resume':
@@ -1451,6 +1636,18 @@ ipcMain.handle('overlay:action', async (_e, action, id) => {
     case 'vol-up': case 'vol-down': case 'mute': {
       const r = await mediaControl(id, action);
       return { ...r, state: await multitaskState() };
+    }
+    case 'clear-web-data': {
+      // Solo ese sitio y ese usuario; al terminar se recarga la página
+      // inicial para reintentar (p. ej. la fecha de nacimiento).
+      const entry = webWins.get(id);
+      const r = await clearWebSiteData(entry);
+      if (!r.ok) return r;
+      overlayReturn = { kind: 'web', id };
+      hideOverlay();
+      resumeReturn();
+      try { entry.win.loadURL(r.reloadUrl); } catch {}
+      return { ok: true, message: 'Datos de ' + r.site + ' borrados. Vuelve a intentarlo.' };
     }
     case 'refresh':
       return { ok: true, state: await multitaskState() };

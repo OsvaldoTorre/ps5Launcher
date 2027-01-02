@@ -453,16 +453,54 @@
           if (mediaTrailerKey === app.id) document.body.dataset.mediaTrailer = 'on';
         }).catch(() => { document.body.dataset.mediaTrailer = 'off'; });
       } else {
+        // La cover se queda hasta que el trailer REPRODUCE de verdad
+        // (estado 1 de la API): antes se mostraba el reproductor
+        // cargando, con su botón y controles, sobre la imagen.
         mediaTrailerFrame.onload = () => {
-          if (mediaTrailerKey === app.id) document.body.dataset.mediaTrailer = 'on';
+          const ping = () => {
+            try {
+              mediaTrailerFrame.contentWindow?.postMessage(
+                JSON.stringify({ event: 'listening', id: 'media-trailer' }), '*');
+            } catch {}
+          };
+          ping();
+          const retry = setInterval(() => {
+            if (mediaTrailerKey !== app.id || document.body.dataset.mediaTrailer === 'on') {
+              clearInterval(retry); return;
+            }
+            ping();
+          }, 1000);
         };
         mediaTrailerFrame.src = 'https://www.youtube-nocookie.com/embed/' + app.trailer
           + '?autoplay=1&mute=1&controls=0&loop=1&playlist=' + app.trailer
-          + '&playsinline=1&rel=0&modestbranding=1&disablekb=1&iv_load_policy=3&fs=0';
+          + '&playsinline=1&rel=0&modestbranding=1&disablekb=1&iv_load_policy=3&fs=0&enablejsapi=1';
       }
     }, 650);
   }
   mediaTrailerVideo.addEventListener('error', () => { document.body.dataset.mediaTrailer = 'off'; });
+  addEventListener('message', e => {
+    if (!/youtube-nocookie\.com$/.test(new URL(e.origin || 'https://x').hostname)) return;
+    let data = e.data;
+    try { if (typeof data === 'string') data = JSON.parse(data); } catch { return; }
+    const state = data?.event === 'onStateChange' ? data.info
+      : data?.event === 'infoDelivery' ? data.info?.playerState : null;
+    if (state === 1 && mediaTrailerKey && tab === 'media') {
+      document.body.dataset.mediaTrailer = 'on';
+      clearBackgroundMediaSession();
+    }
+  });
+  // Respaldo: el proceso principal mira el marco del embed y avisa
+  // cuando el video reproduce de verdad (la API a veces no responde).
+  window.api.onMediaTrailerPlaying?.(playing => {
+    if (playing && mediaTrailerKey && tab === 'media') {
+      document.body.dataset.mediaTrailer = 'on';
+      clearBackgroundMediaSession();
+    }
+  });
+  // Sin sesión multimedia mientras suena el fondo (aviso de Windows).
+  setInterval(() => {
+    if (document.body.dataset.mediaTrailer === 'on') clearBackgroundMediaSession();
+  }, 1000);
   addEventListener('focus', () => { if (tab === 'media' && $('#settings').hidden && $('#search').hidden && $('#all-apps').hidden) renderMedia(); });
   async function openMediaApp(app) {
     stopMediaTrailer();
@@ -2315,7 +2353,7 @@
     { id: 'network', name: 'Red', glyph: '◉', note: 'Estado de conexión y ajustes de red del sistema.' },
     { id: 'screen', name: 'Pantalla y video', glyph: '▣', note: 'Pantalla completa del launcher y ajustes de pantalla del sistema.' },
     { id: 'sound', name: 'Sonido', glyph: '♫', note: 'Volumen del sistema y sonidos del launcher.' },
-    { id: 'storage', name: 'Almacenamiento', glyph: '▤', note: 'Espacio libre y usado en esta PC.' },
+    { id: 'storage', name: 'Almacenamiento', glyph: '▤', note: 'Espacio libre, caché del navegador del launcher y datos de páginas.' },
     { id: 'controllers', name: 'Accesorios', glyph: '✚', note: 'Mandos conectados y Bluetooth del sistema.' },
     { id: 'notifications', name: 'Notificaciones', glyph: '✉', note: 'Avisos del centro de control y sonidos.' },
     { id: 'captures', name: 'Capturas y galería', glyph: '▦', note: 'Tus capturas, videos y música de esta PC.' },
@@ -2339,6 +2377,31 @@
       confirmReturn = null;
       const r = await osAction(action);
       if (r.ok && action !== 'exit-desktop') { overlay = 'settings'; paintSettings(); }
+    };
+    $('#confirm').hidden = false;
+    setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
+  }
+  // Borrar caché del navegador del launcher, con alcance claro.
+  // Caché ≠ datos: no cierra sesiones ni borra cookies.
+  const CACHE_APPS = [
+    ['stores', 'Tiendas (Steam, Epic, GOG, Xbox)'],
+    ['youtube', 'YouTube TV'], ['netflix', 'Netflix'], ['disney', 'Disney+'],
+    ['prime', 'Prime Video'], ['max', 'Max'], ['spotify', 'Spotify'],
+    ['twitch', 'Twitch'], ['crunchyroll', 'Crunchyroll'],
+    ['tv-pluto', 'Pluto TV'], ['tv-vix', 'ViX'], ['tv-tubi', 'Tubi'],
+    ['tv-plex', 'Plex TV'], ['tv-canela', 'Canela.TV']
+  ];
+  function confirmClearCache(scope, title, text) {
+    $('#confirm-title').textContent = title;
+    $('#confirm-text').textContent = text;
+    $('#confirm-ok').textContent = 'Borrar caché';
+    confirmReturn = () => { overlay = 'settings'; paintSettings(); };
+    confirmAction = async () => {
+      confirmReturn = null;
+      const r = await window.api.clearCache(scope);
+      overlay = 'settings';
+      paintSettings();
+      toast(r.ok ? 'Caché borrada. Las páginas cargarán de nuevo; tus sesiones quedan.' : (r.error || 'No se pudo borrar la caché.'));
     };
     $('#confirm').hidden = false;
     setOverlay('confirm', [$('#confirm-cancel'), $('#confirm-ok')]);
@@ -2627,7 +2690,26 @@
             bar: st ? Math.round((1 - st.free / st.total) * 100) : null,
             barLegend: st ? ['Usado ' + fmtGB(st.total - st.free), 'Libre ' + fmtGB(st.free)] : null },
           row('Juegos instalados', 'En tu biblioteca del launcher.', String(all.filter(g => !g.demo && isInstalled(g)).length), null),
-          row('Actualizar espacio', 'Vuelve a medir el espacio libre sin salir del launcher.', '›', async () => { await refreshOsInfo(); paintSettings(); })
+          row('Actualizar espacio', 'Vuelve a medir el espacio libre sin salir del launcher.', '›', async () => { await refreshOsInfo(); paintSettings(); }),
+          row('Borrar caché de todo el navegador',
+            'Todo el navegador del launcher: todas las apps, tiendas y usuarios. No cierra sesiones ni borra cookies; las páginas cargan de nuevo.',
+            '›', () => confirmClearCache({ kind: 'all' },
+              '¿Borrar la caché de todo el navegador?',
+              'Se borra la caché de todas las apps, tiendas y usuarios del launcher. No se cierran sesiones ni se borran cookies o datos de páginas; solo cargarán de nuevo la próxima vez.'), true),
+          row('Borrar caché de este usuario',
+            'Solo las apps y tiendas de ' + profile.name + '. No toca a otros usuarios ni cierra sesiones.',
+            '›', () => confirmClearCache({ kind: 'user' },
+              '¿Borrar la caché de ' + profile.name + '?',
+              'Se borra solo la caché de las apps y tiendas de este usuario. Otros usuarios, tus sesiones y tus cookies quedan intactos.'), true),
+          row('Borrar caché por app', 'Elige una app de ' + profile.name + ': solo se borra su caché, sin cerrar su sesión.', '⌂', null),
+          ...CACHE_APPS.map(([id, name]) => row('Caché de ' + name,
+            'Solo ' + name + ' de ' + profile.name + '.', 'Borrar',
+            () => confirmClearCache({ kind: 'app', appId: id },
+              '¿Borrar la caché de ' + name + '?',
+              'Se borra solo la caché de ' + name + ' para ' + profile.name + '. Su sesión y las demás apps quedan intactas.'), true)),
+          row('Datos de una página (cookies)',
+            'Si una página quedó mal (p. ej. la fecha de nacimiento en Epic), ábrela, pulsa el botón guía y elige «Borrar datos de esta página». Solo se borra ese sitio.',
+            'Guía', null)
         ];
       }
       case 'notifications': return [
@@ -3158,6 +3240,7 @@
     // Superposición o app de Media encima: el teclado es de esa
     // ventana y el fondo queda congelado.
     if (!document.hasFocus() || document.hidden) return;
+    if (externalOverlayOpen) return;
     if (bootActive()) return;
     const k = e.key;
     if (overlay === 'osk') {
@@ -3214,6 +3297,11 @@
   // Mando: cruceta/stick izquierdo, A aceptar, B volver, X acción,
   // Y buscar, LB/RB Games/Media, LT/RT avanzar, guía centro de control.
   const held = {};
+  let externalOverlayOpen = false;
+  window.api.onOverlayVisibility?.(open => {
+    externalOverlayOpen = !!open;
+    if (!open) suppressAcceptUntilRelease = true;
+  });
   let suppressAcceptUntilRelease = bootActive();
   function pulse(key, down, fn, repeat = true) {
     if (down) {
@@ -3227,13 +3315,13 @@
     const p = [...(navigator.getGamepads() || [])].find(gamepad => gamepad && gamepad.connected);
     // Con una app de Media o la superposición encima, el mando es de
     // esa ventana: el launcher no se mueve detrás.
-    if (p && !bootActive() && document.hasFocus() && !document.hidden) {
+    if (p && !externalOverlayOpen && !bootActive() && document.hasFocus() && !document.hidden) {
       const b = i => !!p.buttons[i]?.pressed;
       const axis = i => Number.isFinite(p.axes?.[i]) ? p.axes[i] : 0;
       const active = p.buttons.some(x => x.pressed) || Math.abs(axis(0)) > .45 || Math.abs(axis(1)) > .45;
       if (active) setControllerMode(true);
       if (suppressAcceptUntilRelease) {
-        if (!b(0) && !b(1)) suppressAcceptUntilRelease = false;
+        if (!p.buttons.some(x => x.pressed)) suppressAcceptUntilRelease = false;
         else { requestAnimationFrame(poll); return; }
       }
       // Stick izquierdo por eje dominante: empujar de lado no debe
@@ -3244,7 +3332,7 @@
       pulse('r', b(15) || stickX > .5, () => nav(1, 0));
       pulse('u', b(12) || stickY < -.5, () => nav(0, -1));
       pulse('d', b(13) || stickY > .5, () => nav(0, 1));
-      pulse('guide', b(16), () => window.api.showOverlay({ kind: 'launcher' }), false);
+      pulse('guide', b(16), () => window.api.toggleOverlay({ kind: 'launcher' }), false);
       pulse('a', b(0), ok, false);
       // B: toque para volver dentro de la navegación; mantener para
       // salir de una sección y no regresar por accidente.

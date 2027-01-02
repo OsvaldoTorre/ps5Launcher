@@ -1,15 +1,15 @@
 // Puente de mando para cualquier página web del launcher: apps de
 // Media, tiendas (Novedades/ofertas/gratis) e inicio de sesión oficial.
 // Única excepción: YouTube TV, que ya trae mando nativo.
-// Cruceta/stick izquierdo: foco preciso por secciones (abajo/arriba a
-// fondo = desplazamiento vertical suave del contenedor real de la app).
-// Stick derecho: cursor virtual tipo consola con imán a los elementos.
-// A acepta/reproduce, B atrás, mantener B deja la app en segundo plano
-// (la música sigue) y vuelve al launcher, botón guía abre la
-// superposición multitarea, LB/RB desplaza páginas dentro del
-// contenedor de la app, LT/RT anterior/siguiente, Y busca/escribe,
-// X reproduce o pausa. Con mando el cursor del mouse se oculta, como
-// en la interfaz del launcher; reaparece al mover el mouse.
+// Navegación estilo Xbox Series en Edge: stick izquierdo = cursor
+// libre (sin imán que atrape), A = clic donde está el cursor, B =
+// atrás, stick derecho = desplazar, LT/RT = zoom (ambos = 100%),
+// LB/RB = atrás/adelante en el historial (sin historial, página
+// arriba/abajo). La cruceta mueve el foco por secciones como ayuda;
+// el foco es solo visual y nunca bloquea el cursor. Mantener B deja
+// la app en segundo plano, botón guía abre la superposición, Y
+// busca/escribe, X reproduce o pausa. Con mando el cursor del mouse
+// se oculta; reaparece al mover el mouse.
 const { ipcRenderer } = require('electron');
 
 const isYouTubeTv = /(^|\.)youtube\.com$/.test(location.hostname)
@@ -22,17 +22,18 @@ let cursorVisibleUntil = 0, cursorMode = false, cursorSnap = null;
 let outlined = null, osk = null, oskTarget = null, oskIdx = 11, oskShift = false;
 let picker = null, pickerTarget = null, pickerIdx = 0, pickerKind = '', pickerFields = [];
 let padMode = false, lastMouseX = -1, lastMouseY = -1;
-let scrollHoldSince = 0, lastScrollFocus = 0;
 // Con la superposición abierta (o la app en segundo plano) el mando
 // solo controla la superposición: esta app no se mueve detrás.
-let suspended = false;
+let suspended = false, suppressUntilRelease = false;
 ipcRenderer.on('media:suspend', (_e, on) => {
+  if (suspended && !on) suppressUntilRelease = true;
   suspended = !!on;
   Object.keys(held).forEach(k => delete held[k]);
   acceptDown = false; backSince = 0;
 });
 
 function send(action) { ipcRenderer.send('media:gamepad', action); }
+ipcRenderer.on('media:page-scroll', (_e, dir) => { if (!isYouTubeTv) pageScroll(dir); });
 
 // Igual que en el launcher: con mando no se ve el cursor del mouse;
 // al mover el mouse de verdad, reaparece y se apaga el cursor virtual.
@@ -77,43 +78,84 @@ function paintCursor() {
 }
 const CLICKABLE = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],'
   + '[role="menuitem"],[role="tab"],[role="row"],[role="combobox"],[role="option"],[data-testid="tracklist-row"]';
+function hoverFocus() {
+  // Solo ayuda visual: marca lo que hay bajo el cursor, sin tirar de
+  // él ni cambiar el foco real de la página.
+  const target = document.elementFromPoint(cursorX, cursorY);
+  const clickable = target?.closest?.(CLICKABLE);
+  cursorSnap = null;
+  if (clickable && clickable.id !== 'ps5-virtual-cursor') {
+    const r = clickable.getBoundingClientRect();
+    if (r.width >= 8 && r.height >= 8
+        && !(r.width > innerWidth * .92 && r.height > innerHeight * .6)) {
+      cursorSnap = clickable;
+      markFocus(clickable);
+      return;
+    }
+  }
+  if (outlined) markFocus(null);
+}
 function moveCursor(dx, dy) {
   // YouTube TV ya es compatible con mando nativo: sin cursor virtual
   // ni foco adaptado ahí dentro.
   if (isYouTubeTv) return;
-  // Imán: cerca de un elemento el cursor se pega a su centro y frena,
-  // para no pasarse de largo entre secciones como antes.
-  let nx = cursorX + dx, ny = cursorY + dy;
-  cursorSnap = null;
-  let bestDist = 110;
-  for (const elm of focusables()) {
-    const r = elm.getBoundingClientRect();
-    if (r.width > innerWidth * .92 && r.height > innerHeight * .6) continue;
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const dist = Math.hypot(cx - nx, cy - ny);
-    const inside = nx >= r.left - 14 && nx <= r.right + 14 && ny >= r.top - 14 && ny <= r.bottom + 14;
-    if ((inside || dist < bestDist) && dist < bestDist + 60) {
-      if (inside || dist < bestDist) { bestDist = Math.min(bestDist, dist); cursorSnap = elm; }
-    }
-  }
-  if (cursorSnap) {
-    const r = cursorSnap.getBoundingClientRect();
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const pull = Math.hypot(cx - nx, cy - ny) < 46 ? .55 : .3;
-    nx += (cx - nx) * pull;
-    ny += (cy - ny) * pull;
-    if (Math.hypot(cx - nx, cy - ny) < 7) { nx = cx; ny = cy; }
-    markFocus(cursorSnap);
-  }
-  cursorX = Math.max(0, Math.min(innerWidth - 4, nx));
-  cursorY = Math.max(0, Math.min(innerHeight - 4, ny));
-  cursorVisibleUntil = performance.now() + 4500;
+  // Cursor libre estilo Edge en Xbox: se mueve tal cual empuja el
+  // stick, sin imán ni freno sobre elementos con foco.
+  cursorX = Math.max(0, Math.min(innerWidth - 4, cursorX + dx));
+  cursorY = Math.max(0, Math.min(innerHeight - 4, cursorY + dy));
+  cursorVisibleUntil = performance.now() + 6000;
   cursorMode = true;
+  // Sin anillo nativo pegado al elemento anterior: el foco visual
+  // sigue al cursor y el foco real solo cambia al hacer clic o con
+  // la cruceta.
+  const active = document.activeElement;
+  if (active && active !== document.body && !osk && !picker) active.blur?.();
   paintCursor();
-  // En el borde, el contenido se desplaza con el cursor, como en consola.
+  hoverFocus();
+  // En el borde, el contenido se desplaza con el cursor, como en Edge.
   const scroller = scrollContainer();
   if (cursorY > innerHeight - 26) scroller.scrollTop += 16;
   else if (cursorY < 26) scroller.scrollTop -= 16;
+  if (cursorX > innerWidth - 26) scroller.scrollLeft += 16;
+  else if (cursorX < 26) scroller.scrollLeft -= 16;
+}
+// Aviso al mantener B/○: salir del navegador/app sin accidente.
+// Toque = atrás; mantener hasta llenar la barra = salir.
+let holdNotice = null, holdBar = null;
+function showHoldNotice(progress) {
+  if (!document.body) return;
+  if (!holdNotice) {
+    holdNotice = document.createElement('div');
+    holdNotice.id = 'ps5-hold-exit';
+    holdNotice.style.cssText = 'position:fixed;left:50%;bottom:44px;transform:translateX(-50%);'
+      + 'z-index:2147483646;pointer-events:none;background:rgba(10,12,20,.82);'
+      + 'backdrop-filter:blur(12px);color:#fff;font:500 16px system-ui,sans-serif;'
+      + 'padding:14px 22px;border-radius:999px;box-shadow:0 16px 44px rgba(0,0,0,.55);'
+      + 'display:flex;align-items:center;gap:14px';
+    const label = document.createElement('span');
+    label.textContent = 'Mantén ○ para salir · Suelta para volver atrás';
+    const track = document.createElement('span');
+    track.style.cssText = 'display:block;width:110px;height:6px;border-radius:99px;background:rgba(255,255,255,.25);overflow:hidden';
+    holdBar = document.createElement('span');
+    holdBar.style.cssText = 'display:block;height:100%;width:0;background:#fff;border-radius:99px';
+    track.appendChild(holdBar);
+    holdNotice.append(label, track);
+    document.body.appendChild(holdNotice);
+  }
+  holdNotice.style.display = 'flex';
+  if (holdBar) holdBar.style.width = Math.round(Math.max(0, Math.min(1, progress)) * 100) + '%';
+}
+function hideHoldNotice() {
+  if (holdNotice) holdNotice.style.display = 'none';
+}
+function scrollWithStick(dx, dy) {
+  if (isYouTubeTv) return;
+  const scroller = scrollContainer();
+  scroller.scrollTop += dy;
+  scroller.scrollLeft += dx;
+  cursorVisibleUntil = performance.now() + 6000;
+  paintCursor();
+  hoverFocus();
 }
 function fireClick(elm, x, y) {
   const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 };
@@ -131,7 +173,7 @@ function playButtonInside(elm) {
     return PLAY_LABEL.test(label.trim()) || b.dataset.testid === 'play-button';
   }) || null;
 }
-function activate(elm) {
+function activate(elm, point) {
   if (!elm) return false;
   // Formularios con mando: desplegables y fechas abren su selector
   // propio (el desplegable nativo no se abre con clic sintético);
@@ -156,7 +198,8 @@ function activate(elm) {
     elm.focus(); openOsk(elm); return true;
   }
   const r = elm.getBoundingClientRect();
-  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const x = point && point.x >= r.left && point.x <= r.right ? point.x : r.left + r.width / 2;
+  const y = point && point.y >= r.top && point.y <= r.bottom ? point.y : r.top + r.height / 2;
   // Filas de canciones (Spotify) y tarjetas: un clic solo selecciona;
   // hay que tocar su botón de reproducir o hacer doble clic en la fila.
   const isRow = elm.matches?.('[role="row"],[data-testid="tracklist-row"]');
@@ -183,11 +226,16 @@ function activate(elm) {
   return true;
 }
 function clickCursor() {
-  const target = cursorSnap && document.contains(cursorSnap) ? cursorSnap
-    : document.elementFromPoint(cursorX, cursorY);
-  if (!target) return false;
-  const clickable = target.closest?.(CLICKABLE) || target;
-  return activate(clickable);
+  // A = clic donde está el cursor, como en Edge: lo que haya en ese
+  // punto exacto, no el elemento que quedó enfocado antes.
+  const target = document.elementFromPoint(cursorX, cursorY);
+  if (!target || target === document.body || target === document.documentElement) return false;
+  const clickable = target.closest?.(CLICKABLE);
+  if (!clickable) {
+    fireClick(target, cursorX, cursorY);
+    return true;
+  }
+  return activate(clickable, { x: cursorX, y: cursorY });
 }
 function playbackAction(kind) {
   // Botones oficiales primero, selector por selector: un selector
@@ -273,7 +321,8 @@ function sectionOf(elm) {
 function scrollContainer() {
   // Spotify, Netflix y compañía desplazan un div interno, no la ventana:
   // hay que desplazar ese contenedor o el stick no mueve nada.
-  let node = outlined || document.activeElement;
+  let node = (cursorMode && document.elementFromPoint(cursorX, cursorY))
+    || outlined || document.activeElement;
   while (node && node !== document.body) {
     if (node.scrollHeight > node.clientHeight + 24) {
       const oy = getComputedStyle(node).overflowY;
@@ -431,29 +480,6 @@ function spatialMove(dir) {
   }
   return true;
 }
-function smoothScrollStick(amount) {
-  // Stick izquierdo a fondo en vertical: desplazamiento suave del
-  // contenedor de la app; el foco sigue al elemento cercano al centro.
-  const scroller = scrollContainer();
-  scroller.scrollTop += amount;
-  const now = performance.now();
-  if (now - lastScrollFocus < 140) return;
-  lastScrollFocus = now;
-  const anchorX = outlined ? outlined.getBoundingClientRect().left
-    + outlined.getBoundingClientRect().width / 2 : innerWidth / 2;
-  const items = focusables();
-  if (!items.length) return;
-  const target = items.sort((a, b) => {
-    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-    const da = Math.abs(ra.top + ra.height / 2 - innerHeight / 2)
-      + Math.abs(ra.left + ra.width / 2 - anchorX) * .4;
-    const db = Math.abs(rb.top + rb.height / 2 - innerHeight / 2)
-      + Math.abs(rb.left + rb.width / 2 - anchorX) * .4;
-    return da - db;
-  })[0];
-  if (target && target !== outlined) focusElm(target, false);
-}
-
 // Teclado en pantalla dentro de la app web para buscar con mando:
 // el mismo de Buscar del launcher (osk.js) — misma tarjeta inferior,
 // filas con ⇧/símbolos/Limpiar, Cancelar/Listo y navegación
@@ -889,7 +915,7 @@ function directionAction(dir) {
 function acceptAction() {
   if (picker) { choosePickerItem(); return; }
   if (osk) { oskFocusables()[oskIdx]?.click(); return; }
-  if (cursorMode && performance.now() < cursorVisibleUntil && clickCursor()) return;
+  if (!isYouTubeTv && cursorMode && performance.now() < cursorVisibleUntil) { clickCursor(); return; }
   if (isYouTubeTv) { send('Return'); return; }
   const active = document.activeElement;
   if (outlined && document.contains(outlined)) activate(outlined);
@@ -913,6 +939,11 @@ function pulse(key, down, fn, repeat = true, strength = 1) {
 }
 function poll() {
   const pad = [...(navigator.getGamepads?.() || [])].find(p => p && p.connected);
+  if (pad && suppressUntilRelease && !suspended) {
+    if (!pad.buttons.some(btn => btn.pressed)) suppressUntilRelease = false;
+    requestAnimationFrame(poll);
+    return;
+  }
   if (pad && !suspended && document.hasFocus()) {
     const now = performance.now();
     const b = i => !!pad.buttons[i]?.pressed;
@@ -920,34 +951,40 @@ function poll() {
     const anyButton = pad.buttons.some(btn => btn.pressed);
     const anyAxis = [0, 1, 2, 3].some(i => Math.abs(axis(i)) > .22);
     if (anyButton || anyAxis) setPadMode(true);
-    // Stick derecho: cursor virtual preciso con imán (moveCursor).
-    // Inclinación leve = lento y fino; a fondo = rápido.
+    // Stick izquierdo: cursor libre estilo Edge en Xbox.
+    const lx = axis(0), ly = axis(1);
+    if (!osk && !picker && (Math.abs(lx) > .14 || Math.abs(ly) > .14)) {
+      moveCursor(lx * Math.abs(lx) * 17, ly * Math.abs(ly) * 17);
+    }
+    // En teclado/selector el stick izquierdo mueve el foco de la
+    // tarjeta, como la cruceta.
+    if ((osk || picker) && (Math.abs(lx) > .5 || Math.abs(ly) > .5)) {
+      const horiz = Math.abs(lx) >= Math.abs(ly);
+      pulse('stick-dir', true, () => directionAction(
+        horiz ? (lx < 0 ? 'Left' : 'Right') : (ly < 0 ? 'Up' : 'Down')),
+        true, Math.max(Math.abs(lx), Math.abs(ly)));
+    } else delete held['stick-dir'];
+    // Stick derecho: desplazar la página/contenedor, como en Edge.
     const rx = axis(2), ry = axis(3);
     if (!osk && !picker && (Math.abs(rx) > .14 || Math.abs(ry) > .14)) {
-      const speed = cursorSnap ? 9 : 17;
-      moveCursor(rx * Math.abs(rx) * speed, ry * Math.abs(ry) * speed);
+      scrollWithStick(rx * Math.abs(rx) * 34, ry * Math.abs(ry) * 34);
     } else paintCursor();
-    // Stick izquierdo: foco por secciones. Eje dominante para que un
-    // empuje diagonal no dispare dos direcciones a la vez.
-    const lx = axis(0), ly = axis(1);
-    const horiz = Math.abs(lx) > .42 && Math.abs(lx) >= Math.abs(ly) * .8;
-    const vert = Math.abs(ly) > .42 && Math.abs(ly) > Math.abs(lx) * .8;
-    pulse('Left', b(14) || (horiz && lx < 0), () => directionAction('Left'), true, Math.abs(lx));
-    pulse('Right', b(15) || (horiz && lx > 0), () => directionAction('Right'), true, Math.abs(lx));
-    // Vertical a fondo y sostenido: desplazamiento suave del contenedor
-    // real de la app (Spotify/Netflix), con el foco siguiéndolo.
-    const deepScroll = !osk && !picker && !isYouTubeTv && Math.abs(ly) > .8 && Math.abs(ly) > Math.abs(lx);
-    if (deepScroll) {
-      if (!scrollHoldSince) scrollHoldSince = now;
-      if (now - scrollHoldSince > 320) smoothScrollStick(ly * Math.abs(ly) * 30);
-    } else scrollHoldSince = 0;
-    const vertFocus = vert && !(deepScroll && now - scrollHoldSince > 320);
-    pulse('Up', b(12) || (vertFocus && ly < 0), () => directionAction('Up'), true, Math.abs(ly));
-    pulse('Down', b(13) || (vertFocus && ly > 0), () => directionAction('Down'), true, Math.abs(ly));
-    pulse('lb', b(4), () => { if (picker) movePicker(-10); else if (osk) moveOskRow(-1); else if (isYouTubeTv) send('PageUp'); else pageScroll(-1); }, false);
-    pulse('rb', b(5), () => { if (picker) movePicker(10); else if (osk) moveOskRow(1); else if (isYouTubeTv) send('PageDown'); else pageScroll(1); }, false);
-    pulse('lt', b(6), () => { if (pickerKind === 'date') adjustPickerField(-10); else if (!osk && !picker) playbackAction('prev'); }, false);
-    pulse('rt', b(7), () => { if (pickerKind === 'date') adjustPickerField(10); else if (!osk && !picker) playbackAction('next'); }, false);
+    // Cruceta: foco por secciones (ayuda, no bloquea el cursor).
+    pulse('Left', b(14), () => directionAction('Left'));
+    pulse('Right', b(15), () => directionAction('Right'));
+    pulse('Up', b(12), () => directionAction('Up'));
+    pulse('Down', b(13), () => directionAction('Down'));
+    // LB/RB: atrás/adelante en el historial; sin historial, página.
+    pulse('lb', b(4), () => { if (picker) movePicker(-10); else if (osk) moveOskRow(-1); else if (isYouTubeTv) send('PageUp'); else send('nav-back'); }, false);
+    pulse('rb', b(5), () => { if (picker) movePicker(10); else if (osk) moveOskRow(1); else if (isYouTubeTv) send('PageDown'); else send('nav-forward'); }, false);
+    // LT/RT: zoom de la página; ambos a la vez vuelve a 100%.
+    if (!osk && !picker && b(6) && b(7)) {
+      pulse('zoom-reset', true, () => send('zoom-reset'), false);
+    } else {
+      delete held['zoom-reset'];
+      pulse('lt', b(6), () => { if (pickerKind === 'date') adjustPickerField(-10); else if (!osk && !picker && !isYouTubeTv) send('zoom-out'); }, true, .7);
+      pulse('rt', b(7), () => { if (pickerKind === 'date') adjustPickerField(10); else if (!osk && !picker && !isYouTubeTv) send('zoom-in'); }, true, .7);
+    }
     pulse('guide', b(16), () => send('guide'), false);
     pulse('y', b(3), () => { if (picker) { pickerIdx = 0; paintPicker(); } else if (osk) pressOsk('⌫'); else focusSearch(); }, false);
     pulse('x', b(2), () => {
@@ -960,12 +997,20 @@ function poll() {
     acceptDown = accept;
     const back = b(1);
     if (back && !backSince) { backSince = now; backClosed = false; }
-    if (back && backSince && now - backSince > 900 && !backClosed) {
-      // No se cierra: queda en segundo plano sonando mientras juegas.
-      // Cerrar de verdad es desde la superposición, con confirmación.
-      backClosed = true; send('background');
+    if (back && backSince && !backClosed && !picker && !osk) {
+      // Aviso en pantalla mientras se mantiene: si suelta antes de
+      // llenarse, solo es un toque de atrás.
+      showHoldNotice((now - backSince) / 900);
+      if (now - backSince > 900) {
+        // En Media queda en segundo plano sonando; en página web
+        // (tienda/sesión) sale al launcher cerrándola.
+        backClosed = true;
+        hideHoldNotice();
+        send('background');
+      }
     }
     if (!back && backSince) {
+      hideHoldNotice();
       if (!backClosed) {
         if (picker) closePicker();
         else if (osk) closeOsk();
@@ -1033,7 +1078,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const hint = document.createElement('div');
   hint.textContent = isYouTubeTv
     ? '○ volver · Mantén ○: segundo plano · Guía: superposición'
-    : 'Stick izq.: foco y desplazamiento · Stick der.: cursor · A reproducir · X pausa · ○ atrás · Mantén ○: segundo plano';
+    : 'Stick izq.: cursor · A clic · ○ atrás · Stick der.: desplazar · LT/RT zoom · LB/RB atrás/adelante · Guía: borrar datos de esta página';
   hint.style.cssText = 'position:fixed;left:28px;bottom:24px;z-index:2147483645;'
     + 'background:rgba(10,12,20,.58);backdrop-filter:blur(12px);color:#fff;'
     + 'font:500 14px system-ui,sans-serif;padding:9px 16px;border-radius:999px;'

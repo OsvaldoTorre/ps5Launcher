@@ -113,7 +113,8 @@
   };
   let state = { game: null, apps: [], returnTo: null };
   let focusables = [], focusIdx = 0;
-  let confirmApp = null, confirmIdx = 0;
+  let confirmApp = null, confirmIdx = 0, confirmRun = null;
+  let suppressUntilRelease = true;
   let toastTimer = null;
 
   function toast(msg) {
@@ -138,16 +139,32 @@
     const r = await window.overlayApi.action(action, id).catch(() => null);
     if (!r) return;
     if (!r.ok && r.error) toast(r.error);
+    if (r.message) toast(r.message);
     if (r.state) render(r.state, true);
     else if (action === 'background-media' || action === 'close-media')
       render(await window.overlayApi.getState(), true);
   }
   function confirmClose(app) {
     confirmApp = app;
+    confirmRun = () => act('close-media', app.id);
     confirmIdx = 0;
     $('#confirm-title').textContent = '¿Cerrar ' + app.name + '?';
     $('#confirm-text').textContent =
       'Se cerrará la app y dejará de sonar. Tu sesión queda guardada para la próxima vez.';
+    $('#confirm-ok').textContent = 'Cerrar app';
+    $('#confirm').hidden = false;
+    paintConfirm();
+  }
+  function confirmClearWeb(web) {
+    confirmApp = web;
+    confirmRun = () => act('clear-web-data', web.id);
+    confirmIdx = 0;
+    $('#confirm-title').textContent = '¿Borrar datos de ' + (web.site || web.host) + '?';
+    $('#confirm-text').textContent =
+      'Se borran solo las cookies y datos de ' + (web.site || web.host) +
+      ' de este usuario, y la página se recarga para reintentar (por ejemplo, la fecha de nacimiento). ' +
+      'Se cerrará tu sesión en esa página. No se tocan otras tiendas, apps ni usuarios.';
+    $('#confirm-ok').textContent = 'Borrar datos';
     $('#confirm').hidden = false;
     paintConfirm();
   }
@@ -157,14 +174,15 @@
   }
   function closeConfirm() {
     confirmApp = null;
+    confirmRun = null;
     $('#confirm').hidden = true;
     paintFocus();
   }
   $('#confirm-cancel').addEventListener('click', closeConfirm);
   $('#confirm-ok').addEventListener('click', async () => {
-    const app = confirmApp;
+    const run = confirmRun;
     closeConfirm();
-    if (app) await act('close-media', app.id);
+    if (run) await run();
   });
 
   function render(next, keepFocus) {
@@ -176,6 +194,9 @@
     now.replaceChildren();
     if (state.game) {
       now.append(document.createTextNode('Jugando a '), Object.assign(el('b'), { textContent: state.game.title }));
+      if (bg.length) now.append(document.createTextNode(' · ' + bg.map(a => a.name).join(', ') + ' en segundo plano'));
+    } else if (state.web) {
+      now.append(document.createTextNode('En '), Object.assign(el('b'), { textContent: state.web.host || state.web.title }));
       if (bg.length) now.append(document.createTextNode(' · ' + bg.map(a => a.name).join(', ') + ' en segundo plano'));
     } else if (fg) {
       now.append(document.createTextNode('En '), Object.assign(el('b'), { textContent: fg.name }));
@@ -194,7 +215,9 @@
     // portada/icono, no puro texto.
     const resume = el('button', 'card art');
     resume.dataset.key = 'resume';
-    const resumeTitle = state.game && state.returnTo?.kind !== 'media'
+    const resumeTitle = state.web
+      ? 'Volver a ' + (state.web.host || state.web.title)
+      : state.game && state.returnTo?.kind !== 'media'
       ? 'Volver a ' + state.game.title
       : fg ? 'Volver a ' + fg.name : 'Volver al launcher';
     const resumeArt = state.game && state.returnTo?.kind !== 'media'
@@ -219,6 +242,19 @@
     resume.addEventListener('click', () => act('resume'));
     cards.append(resume);
     focus.push(resume);
+
+    // Página web abierta (tienda/sesión): borrar solo sus datos para
+    // reintentar, p. ej. si la fecha de nacimiento quedó mal en Epic.
+    if (state.web) {
+      const card = el('button', 'card');
+      card.dataset.key = 'clear-web';
+      card.append(el('div', 'kicker', 'Datos de esta página'),
+        el('div', 'title', 'Borrar datos de ' + (state.web.site || state.web.host)),
+        el('div', 'sub', 'Cookies y datos solo de este sitio y este usuario. La página se recarga para reintentar la fecha o la sesión; no toca otras apps ni usuarios.'));
+      card.addEventListener('click', () => confirmClearWeb(state.web));
+      cards.append(card);
+      focus.push(card);
+    }
 
     // Mini reproductor por cada app abierta (segundo plano primero).
     [...bg, ...(fg ? [fg] : [])].forEach(app => {
@@ -369,6 +405,13 @@
   (function poll() {
     const pad = [...(navigator.getGamepads?.() || [])].find(p => p && p.connected);
     if (pad) {
+      // La misma pulsación de guía que abrió la superposición no debe
+      // cerrarla al instante: se ignora hasta soltar todos los botones.
+      if (suppressUntilRelease) {
+        if (!pad.buttons.some(x => x.pressed)) suppressUntilRelease = false;
+        setTimeout(poll, 16);
+        return;
+      }
       const b = i => !!pad.buttons[i]?.pressed;
       const axis = i => Number.isFinite(pad.axes?.[i]) ? pad.axes[i] : 0;
       if (pad.buttons.some(x => x.pressed)) document.body.classList.remove('controller-off');
@@ -380,9 +423,10 @@
       pulse('b', b(1), back, false);
       pulse('guide', b(16), back, false);
     }
-    requestAnimationFrame(poll);
+    setTimeout(poll, 16);
   })();
 
+  window.overlayApi.onShow?.(() => { suppressUntilRelease = true; });
   window.overlayApi.onState(s => render(s, false));
   window.overlayApi.getState().then(s => render(s, false)).catch(() => render(state, false));
   // Refresca el mini reproductor mientras la superposición está abierta.
