@@ -60,7 +60,7 @@ El **botón guía** del mando abre la superposición del launcher en cualquier p
 | Volver a buscar juegos (en Biblioteca) | R |
 | Cambiar el orden (en Biblioteca) | S |
 | Alternar pantalla completa | F11 |
-| Centro de control | Inicio o F1 |
+| Superposición | Inicio, F1 o botón guía |
 
 También puedes seleccionar elementos con el mouse.
 
@@ -76,7 +76,7 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 | Cambiar entre Games y Media | LB / RB |
 | Avanzar sección, pestaña, filtro o página | LT / RT |
 | Superposición multitarea | Botón guía |
-| Centro de control | Inicio o F1 (teclado) |
+| Superposición | Inicio o F1 (teclado), botón guía (mando) |
 
 ### Secciones principales
 
@@ -90,7 +90,7 @@ Con un mando que el sistema reconozca mediante la Gamepad API:
 - **Perfil** con pestañas Resumen, Juegos y Trofeos como en consola: tarjetas de trofeos/nivel/juegos/colección, selector de avatar en círculos (o tu foto), jugados recientemente en filas, y trofeos con resumen, tarjetas en fila y lista con progreso.
 - **Buscar** a pantalla completa con Y o la lupa: juegos de todas las plataformas, apps de Media, canales de TV, novedades, ofertas y ajustes; con mando se escribe en el teclado en pantalla. Es el mismo teclado en todas partes: Buscar, crear/editar usuario (también desde el selector de inicio), cualquier campo del launcher y la búsqueda dentro de apps de Media, con LB/RB para cambiar de fila, Y para borrar y X para espacio.
 - **Superposición multitarea** con el botón guía, como en consola: aparece sobre el juego o la app sin cerrarlos, con volver a lo que estabas, accesos a Inicio/Media y mini reproductor de las apps abiertas con su icono y portada (anterior, reproducir/pausar, siguiente, volumen, abrir o cerrar con confirmación). Con la superposición abierta el mando solo la controla a ella: las apps de fondo no se mueven. Las apps de Media se pueden dejar en **segundo plano** manteniendo ○ dentro de la app: la música de YouTube o Spotify sigue sonando mientras juegas, y desde la superposición cambias entre el juego y la app. Cerrar una app de verdad es desde la superposición, con confirmación. Win+G y Ctrl+Alt+G también abren la superposición en vez de Game Bar, en cualquier pantalla. Límite honesto: si el juego va en pantalla completa exclusiva o Windows reserva el botón guía en tu equipo, la superposición puede no verse encima; usa modo ventana sin bordes en el juego o Ctrl+Alt+G.
-- **Centro de control** inferior como el de consola (tecla Inicio, F1 o clic en el reloj): tarjetas de actividad, trofeos, almacenamiento, mando, media y tienda, barra de accesos rápidos y paneles de notificaciones locales y sonido.
+- **Una sola superposición**, con el diseño del centro de control, la misma en el launcher, Media/web y juegos (botón guía, Inicio, F1 o clic en el reloj): tarjetas Actividad, Trofeos, Almacenamiento, Mando, Media y Tienda, más **Captura** (Imágenes/ps5Launcher) y **Grabar video** (Videos/ps5Launcher); fila de **apps abiertas en segundo plano** con icono/portada y mini reproductor para cambiar o cerrar con confirmación; y barra Inicio, Biblioteca, Notificaciones, Perfil, Media, Sonido, Accesorios, Ajustes y Energía.
 - **Ajustes del sistema** como página completa estilo PS5: Accesibilidad, Red, Pantalla y video, Sonido, Almacenamiento (barra de espacio usado/libre), Accesorios, Notificaciones, Capturas y galería, Energía y Launcher. Pantalla, sonido, red, mandos y almacenamiento se consultan y editan dentro del launcher sin abrir ventanas del sistema; también permite cerrar sesión, suspender/reiniciar/apagar/salir al escritorio con confirmación. Lo que el sistema no permite se dice en la propia pantalla.
 
 Si no se encuentra ningún juego instalado ni agregado manualmente, se muestran juegos de ejemplo desde `games.demo.json`. Estos ejemplos son solo visuales y no se pueden iniciar.

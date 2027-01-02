@@ -19,7 +19,40 @@
   #now{font-size:15px;font-weight:300;color:rgba(255,255,255,.78);margin-bottom:14px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #now b{font-weight:600;color:#fff}
-  #cards{display:flex;gap:14px;align-items:stretch}
+  #cards{display:flex;gap:14px;align-items:stretch;overflow-x:auto;padding:6px 2px 10px;scrollbar-width:none}
+  #cards .card{height:124px}
+  /* Apps abiertas en segundo plano, encima de las tarjetas */
+  #bg-wrap{margin-bottom:12px}
+  #bg-wrap[hidden]{display:none}
+  .bg-head{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;
+    color:rgba(255,255,255,.66);margin:0 2px 8px}
+  #bg-apps{display:flex;gap:14px;overflow-x:auto;padding:6px 2px 10px;scrollbar-width:none}
+  #bg-apps::-webkit-scrollbar{display:none}
+  #bg-apps .card{flex:0 1 460px;min-width:340px}
+  /* Paneles de Notificaciones / Sonido, como el centro de control */
+  #panel{position:absolute;bottom:calc(100% + 6px);width:400px;max-width:92vw;
+    padding:22px 24px;border-radius:16px;background:rgba(16,19,28,.96);
+    box-shadow:0 28px 80px rgba(0,0,0,.65),inset 0 0 0 1px rgba(255,255,255,.1)}
+  #panel[hidden]{display:none}
+  #panel.side-left{left:52px}
+  #panel.side-right{right:52px}
+  #panel h3{font-size:21px;font-weight:400;margin-bottom:14px}
+  .cc-note{padding:11px 0;border-top:1px solid rgba(255,255,255,.09)}
+  .cc-note-title{font-size:16px}
+  .cc-note-sub{margin-top:2px;font-size:13px;color:rgba(255,255,255,.6)}
+  .cc-sound-row{display:flex;align-items:center;gap:16px;font-size:17px}
+  .cc-step{width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.13);
+    color:#fff;font-size:21px;display:grid;place-items:center;cursor:pointer}
+  .cc-step.focused{background:#f4f4f6;color:#111;box-shadow:0 0 0 2px #fff}
+  .cc-vol-value{flex:1;text-align:center;font-size:16px;color:#d7dae0}
+  .cc-vol-bar{margin-top:16px;height:7px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+  .cc-vol-fill{height:100%;border-radius:4px;background:#fff;transition:width .25s ease}
+  .icon img.avatar{width:32px;height:32px;border-radius:50%}
+  #cards::-webkit-scrollbar{display:none}
+  .card{min-width:248px}
+  .card.player{min-width:392px}
+  .rec-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:#ff3b47;margin-right:8px;animation:recpulse 1.2s infinite}
+  @keyframes recpulse{50%{opacity:.35}}
   .card{position:relative;flex:1;min-width:0;border:0;border-radius:16px;padding:18px 20px;text-align:left;
     background:rgba(18,21,30,.9);color:#fff;font:inherit;cursor:pointer;
     box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 14px 34px rgba(0,0,0,.5);
@@ -86,7 +119,12 @@
 <div id="scrim">
   <div id="dock">
     <div id="toast" role="status"></div>
+    <div id="panel" hidden></div>
     <div id="now"></div>
+    <div id="bg-wrap" hidden>
+      <div class="bg-head" id="bg-head">Apps abiertas en segundo plano</div>
+      <div id="bg-apps"></div>
+    </div>
     <div id="cards"></div>
     <nav id="bar" aria-label="Accesos rápidos"></nav>
     <div id="hint">Botón guía o B para volver · La música sigue en segundo plano mientras juegas</div>
@@ -112,8 +150,11 @@
     return n;
   };
   let state = { game: null, apps: [], returnTo: null };
+  let recorder = null, recStream = null, recStartedAt = 0, recBusy = false, chunkWrites = [];
   let focusables = [], focusIdx = 0;
   let confirmApp = null, confirmIdx = 0, confirmRun = null;
+  let panel = null; // 'notifications' | 'sound' | null
+  let shownAt = Date.now();
   let suppressUntilRelease = true;
   let toastTimer = null;
 
@@ -126,6 +167,7 @@
   }
   function paintFocus() {
     focusables.forEach((n, i) => n.classList.toggle('focused', i === focusIdx));
+    focusables[focusIdx]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   function setFocusables(list, keep) {
     const prev = focusables[focusIdx]?.dataset?.key;
@@ -143,6 +185,60 @@
     if (r.state) render(r.state, true);
     else if (action === 'background-media' || action === 'close-media')
       render(await window.overlayApi.getState(), true);
+    return r;
+  }
+  const fmtElapsed = ms => {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  };
+  // Grabar video de la pantalla: la misma superposición arranca y
+  // detiene; al arrancar se retira para grabar limpio y el botón guía
+  // la trae de vuelta con el tiempo y Detener. Se guarda en Videos.
+  async function toggleRecord() {
+    if (recBusy) return;
+    if (recorder && recorder.state !== 'inactive') {
+      recBusy = true;
+      recorder.stop();
+      return;
+    }
+    recBusy = true;
+    const prep = await act('record-prepare');
+    if (!prep?.ok) { recBusy = false; return; }
+    try {
+      try {
+        recStream = await navigator.mediaDevices.getDisplayMedia(
+          { video: { frameRate: 30 }, audio: true });
+      } catch {
+        recStream = await navigator.mediaDevices.getDisplayMedia(
+          { video: { frameRate: 30 }, audio: false });
+      }
+    } catch {
+      await act('record-cancel');
+      toast('No se pudo grabar esta pantalla. Si el juego va en pantalla completa exclusiva, prueba en ventana sin bordes.');
+      recBusy = false;
+      return;
+    }
+    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      .find(m => window.MediaRecorder?.isTypeSupported(m)) || '';
+    chunkWrites = [];
+    recorder = new MediaRecorder(recStream,
+      { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 12000000 });
+    recorder.ondataavailable = e => {
+      if (e.data?.size) chunkWrites.push(e.data.arrayBuffer()
+        .then(buf => window.overlayApi.recordingChunk(buf)).catch(() => {}));
+    };
+    recorder.onstop = async () => {
+      recStream?.getTracks().forEach(t => t.stop());
+      recStream = null;
+      await Promise.all(chunkWrites);
+      const done = recorder; recorder = null; recBusy = false;
+      await act('record-finished');
+    };
+    recStartedAt = Date.now();
+    recorder.start(1000);
+    recBusy = false;
+    toast('Grabando… Botón guía para detener.');
+    await act('record-started');
   }
   function confirmClose(app) {
     confirmApp = app;
@@ -190,6 +286,14 @@
     const apps = state.apps || [];
     const fg = apps.find(a => !a.background);
     const bg = apps.filter(a => a.background);
+    const cc = state.cc || {};
+    const fmtGB = bytes => bytes >= 1073741824
+      ? (bytes / 1073741824).toFixed(0) + ' GB'
+      : Math.max(0, Math.round(bytes / 1048576)) + ' MB';
+    const pads = [...(navigator.getGamepads?.() || [])].filter(g => g && g.connected);
+    const padName = pads.length
+      ? pads[0].id.replace(/\s*\(.*\)\s*/g, '').slice(0, 34) : '';
+
     const now = $('#now');
     now.replaceChildren();
     if (state.game) {
@@ -204,59 +308,83 @@
     } else if (bg.length) {
       now.append(document.createTextNode(bg.map(a => a.name).join(', ') + ' en segundo plano'));
     } else {
-      now.textContent = 'Superposición del launcher';
+      now.textContent = 'Centro de control';
     }
+    if (state.user?.name) now.append(document.createTextNode(' · ' + state.user.name));
+    if (state.recording?.active)
+      now.append(document.createTextNode(' · ● Grabando ' +
+        fmtElapsed(Date.now() - (recStartedAt || state.recording.startedAt))));
 
-    const cards = $('#cards');
-    cards.replaceChildren();
     const focus = [];
 
-    // Volver a lo que estabas (juego o app) sin cerrarlo, con su
-    // portada/icono, no puro texto.
-    const resume = el('button', 'card art');
-    resume.dataset.key = 'resume';
-    const resumeTitle = state.web
-      ? 'Volver a ' + (state.web.host || state.web.title)
-      : state.game && state.returnTo?.kind !== 'media'
-      ? 'Volver a ' + state.game.title
-      : fg ? 'Volver a ' + fg.name : 'Volver al launcher';
-    const resumeArt = state.game && state.returnTo?.kind !== 'media'
-      ? state.game.cover : fg?.backdrop;
-    const resumeIcon = state.game && state.returnTo?.kind !== 'media'
-      ? state.game.cover : fg?.icon;
-    if (resumeArt) resume.style.backgroundImage =
-      'linear-gradient(180deg,rgba(10,12,20,.42),rgba(10,12,20,.92) 78%),url("' + resumeArt + '")';
-    const resumeHead = el('div', 'app-head');
-    if (resumeIcon) {
-      const img = el('img', 'app-icon');
-      img.src = resumeIcon; img.alt = '';
-      resumeHead.append(img);
+    // Panel de Notificaciones / Sonido (como el centro de control).
+    const panelBox = $('#panel');
+    panelBox.replaceChildren();
+    panelBox.hidden = !panel;
+    if (panel === 'notifications') {
+      panelBox.className = 'side-left';
+      panelBox.append(el('h3', '', 'Notificaciones'));
+      const notes = [
+        ['Logros', cc.trophiesTotal
+          ? cc.trophiesUnlocked + ' de ' + cc.trophiesTotal + ' conseguidos'
+          : 'Conecta tus cuentas para verlos'],
+        ['Biblioteca', (cc.installed || 0) + ' juegos instalados listos'],
+        ['Apps en segundo plano', bg.length
+          ? bg.map(a => a.name).join(', ') : 'Ninguna abierta detrás'],
+        ['Mando', pads.length ? 'Conectado · ' + padName : 'Sin mando conectado'],
+        ['Conexión', state.online == null ? 'Comprobando…'
+          : state.online ? 'En línea' : 'Sin conexión']
+      ];
+      notes.forEach(([title, sub]) => {
+        const row = el('div', 'cc-note');
+        row.append(el('div', 'cc-note-title', title), el('div', 'cc-note-sub', sub));
+        panelBox.append(row);
+      });
+    } else if (panel === 'sound') {
+      panelBox.className = 'side-right';
+      panelBox.append(el('h3', '', 'Sonido'));
+      const vol = state.volume;
+      const row = el('div', 'cc-sound-row');
+      row.append(el('span', '', 'Volumen'));
+      const mkStep = (glyph, label, action, key) => {
+        const b = el('button', 'cc-step', glyph);
+        b.dataset.key = key;
+        b.setAttribute('aria-label', label);
+        b.addEventListener('click', () => act(action));
+        focus.push(b);
+        return b;
+      };
+      const minus = mkStep('−', 'Bajar volumen', 'system-volume-down', 'vol:down');
+      const value = el('span', 'cc-vol-value', vol
+        ? (vol.muted ? 'Silenciado' : vol.percent == null ? 'Editable' : vol.percent + '%')
+        : 'Editable');
+      const plus = mkStep('+', 'Subir volumen', 'system-volume-up', 'vol:up');
+      row.append(minus, value, plus);
+      panelBox.append(row);
+      const barEl = el('div', 'cc-vol-bar');
+      const fill = el('div', 'cc-vol-fill');
+      fill.style.width = (vol && !vol.muted && vol.percent != null
+        ? vol.percent : vol ? 50 : 0) + '%';
+      barEl.append(fill);
+      panelBox.append(barEl);
+      const mute = el('button', 'cc-step', '🔇');
+      mute.dataset.key = 'vol:mute';
+      mute.style.cssText = 'width:auto;border-radius:999px;padding:10px 18px;font-size:15px;margin-top:16px';
+      mute.textContent = vol?.muted ? 'Quitar silencio' : 'Silenciar';
+      mute.addEventListener('click', () => act('system-volume-mute'));
+      panelBox.append(mute);
+      focus.push(mute);
     }
-    const resumeText = el('div');
-    resumeText.append(el('div', 'kicker', 'Continuar'), el('div', 'title', resumeTitle));
-    resumeHead.append(resumeText);
-    resume.append(resumeHead,
-      el('div', 'sub', state.game
-        ? 'El juego sigue abierto detrás; nada se cierra.'
-        : 'Sigue donde ibas, sin cerrar nada.'));
-    resume.addEventListener('click', () => act('resume'));
-    cards.append(resume);
-    focus.push(resume);
 
-    // Página web abierta (tienda/sesión): borrar solo sus datos para
-    // reintentar, p. ej. si la fecha de nacimiento quedó mal en Epic.
-    if (state.web) {
-      const card = el('button', 'card');
-      card.dataset.key = 'clear-web';
-      card.append(el('div', 'kicker', 'Datos de esta página'),
-        el('div', 'title', 'Borrar datos de ' + (state.web.site || state.web.host)),
-        el('div', 'sub', 'Cookies y datos solo de este sitio y este usuario. La página se recarga para reintentar la fecha o la sesión; no toca otras apps ni usuarios.'));
-      card.addEventListener('click', () => confirmClearWeb(state.web));
-      cards.append(card);
-      focus.push(card);
-    }
-
-    // Mini reproductor por cada app abierta (segundo plano primero).
+    // Apps abiertas en segundo plano (y la de primer plano), con
+    // icono/portada, mini reproductor, cambiar y cerrar con
+    // confirmación. Es la fila que pidió Osvaldo sobre este diseño.
+    const bgWrap = $('#bg-wrap');
+    const bgBox = $('#bg-apps');
+    bgBox.replaceChildren();
+    bgWrap.hidden = !apps.length;
+    $('#bg-head').textContent = bg.length
+      ? 'Apps abiertas en segundo plano' : 'App abierta';
     [...bg, ...(fg ? [fg] : [])].forEach(app => {
       const card = el('div', 'card player art');
       if (app.backdrop) card.style.backgroundImage =
@@ -270,21 +398,17 @@
         head.append(img);
       }
       const headText = el('div');
-      headText.append(el('div', 'kicker', app.name + (app.background ? ' · segundo plano' : '')),
+      headText.append(
+        el('div', 'kicker', app.name + (app.background ? ' · segundo plano' : ' · abierta')),
         el('div', 'title', app.name));
       head.append(headText);
       card.append(head);
-      card.append(el('div', 'track',
-        app.playback?.title || app.title || app.name));
-      const badge = el('span', 'badge' + (playing ? '' : ' paused'),
-        playing ? '♪ Sonando' : paused ? 'En pausa' : app.audible ? '♪ Sonando' : 'Abierta');
-      card.append(badge);
+      card.append(el('div', 'track', app.playback?.title || app.title || app.name));
+      card.append(el('span', 'badge' + (playing ? '' : ' paused'),
+        playing ? '♪ Sonando' : paused ? 'En pausa' : app.audible ? '♪ Sonando' : 'Abierta'));
       const controls = el('div', 'controls');
       const mk = (glyph, label, fn, danger, key) => {
         const b = el('button', 'ctl' + (danger ? ' danger' : ''), glyph);
-        // Clave estable por acción: si la clave llevara la etiqueta,
-        // al pasar de Pausar a Reproducir el foco saltaría a Continuar
-        // y el siguiente A ya no pausaría.
         b.dataset.key = app.id + ':' + (key || label);
         b.setAttribute('aria-label', label + ' en ' + app.name);
         b.title = label;
@@ -294,7 +418,8 @@
         return b;
       };
       mk('⏮', 'Anterior', () => act('prev', app.id), false, 'prev');
-      mk(playing ? '⏸' : '▶', playing ? 'Pausar' : 'Reproducir', () => act('playpause', app.id), false, 'playpause');
+      mk(playing ? '⏸' : '▶', playing ? 'Pausar' : 'Reproducir',
+        () => act('playpause', app.id), false, 'playpause');
       mk('⏭', 'Siguiente', () => act('next', app.id), false, 'next');
       mk('−', 'Bajar volumen', () => act('vol-down', app.id));
       mk('+', 'Subir volumen', () => act('vol-up', app.id));
@@ -305,37 +430,99 @@
         app.background ? act('open-media', app.id) : act('background-media', app.id));
       mk('✕', 'Cerrar app', () => confirmClose(app), true);
       card.append(controls);
-      cards.append(card);
+      bgBox.append(card);
     });
 
-    if (!apps.length) {
+    // Tarjetas del centro de control de la foto + captura y grabación.
+    const cards = $('#cards');
+    cards.replaceChildren();
+    const activityTitle = state.game?.title
+      || (state.web ? (state.web.host || state.web.title) : '')
+      || fg?.name || cc.recentTitle || 'Sin actividad todavía';
+    const activitySub = state.game || state.web || fg
+      ? 'Continuar donde ibas'
+      : cc.recentTitle ? 'Continuar jugando'
+      : 'Inicia un juego y aparecerá aquí';
+    const st = state.storage;
+    const recordingNow = !!(recorder && recorder.state !== 'inactive') || state.recording?.active;
+    const ccCards = [
+      ['Actividad', activityTitle, activitySub, 'cc:actividad', () => {
+        if (state.game || state.web || fg) act('resume');
+        else act('navigate', 'activity');
+      }],
+      ['Trofeos', cc.trophiesTotal
+          ? cc.trophiesUnlocked + ' de ' + cc.trophiesTotal + ' logros'
+          : 'Sin logros todavía',
+        cc.trophiesText || 'Conecta tus cuentas en Ajustes → Usuarios y cuentas',
+        'cc:trofeos', () => act('navigate', 'trophies')],
+      ['Almacenamiento', st ? fmtGB(st.free) + ' libres' : 'Calculando…',
+        st ? 'de ' + fmtGB(st.total) + ' en esta PC' : 'Espacio en esta PC',
+        'cc:almacenamiento', () => act('navigate', 'storage')],
+      ['Mando', pads.length ? 'Conectado' : 'Sin mando',
+        pads.length ? padName : 'Conecta uno y pulsa un botón',
+        'cc:mando', () => act('navigate', 'controllers')],
+      ['Media', (cc.mediaCount || 12) + ' apps', 'YouTube, Netflix, Spotify y más',
+        'cc:media', () => act('media-home')],
+      ['Tienda', 'Ofertas y gratis', 'Steam, Epic Games y GOG',
+        'cc:tienda', () => act('navigate', 'store')],
+      ['Captura', 'Tomar captura', 'Foto sin la superposición, en Capturas y fotos',
+        'capture', () => act('capture')],
+      ['Grabación', recordingNow
+          ? '● Detener ' + fmtElapsed(Date.now() - (recStartedAt || state.recording?.startedAt || Date.now()))
+          : 'Grabar video',
+        recordingNow ? 'Al detener se guarda en Videos'
+          : 'La superposición se retira; guía la trae para detener',
+        'record', toggleRecord]
+    ];
+    if (state.web) ccCards.push(
+      ['Datos de esta página', 'Borrar datos de ' + (state.web.site || state.web.host),
+       'Solo este sitio y este usuario; la página se recarga para reintentar',
+       'clear-web', () => confirmClearWeb(state.web)]);
+    ccCards.forEach(([kicker, title, sub, key, fn]) => {
       const card = el('button', 'card');
-      card.dataset.key = 'music';
-      card.append(el('div', 'kicker', 'Música en segundo plano'),
-        el('div', 'title', 'Pon música y juega'),
-        el('div', 'sub', 'Abre YouTube o Spotify, mantén ○ para dejarla sonando detrás y entra a tu juego.'));
-      card.addEventListener('click', () => act('media-home'));
+      card.dataset.key = key;
+      if (key === 'cc:actividad' && (state.game?.cover || fg?.backdrop)) {
+        card.classList.add('art');
+        card.style.backgroundImage =
+          'linear-gradient(180deg,rgba(10,12,20,.42),rgba(10,12,20,.92) 78%),url("'
+          + (state.game?.cover || fg.backdrop) + '")';
+      }
+      card.append(el('div', 'kicker', kicker), el('div', 'title', title),
+        el('div', 'sub', sub));
+      card.addEventListener('click', fn);
       cards.append(card);
       focus.push(card);
-    }
+    });
 
+    // Barra inferior del centro de control de la foto.
     const bar = $('#bar');
     bar.replaceChildren();
     const icons = [
       ['⌂', 'Inicio', () => act('home')],
+      ['▦', 'Biblioteca', () => act('navigate', 'library')],
+      ['✉', 'Notificaciones', () => {
+        panel = panel === 'notifications' ? null : 'notifications';
+        render(state, true);
+      }],
+      ['perfil', 'Perfil', () => act('navigate', 'profile')],
       ['▶', 'Media', () => act('media-home')],
-      ['assets/media/spotify.svg', 'Spotify', () => act('open-media', 'spotify')],
-      ['assets/media/youtube.svg', 'YouTube', () => act('open-media', 'youtube')],
-      ['↩', 'Volver', () => act('resume')]
+      ['♫', 'Sonido', () => {
+        panel = panel === 'sound' ? null : 'sound';
+        render(state, true);
+      }],
+      ['✚', 'Accesorios', () => act('navigate', 'controllers')],
+      ['⚙', 'Ajustes', () => act('navigate', 'settings')],
+      ['⏻', 'Energía', () => act('navigate', 'power')]
     ];
     icons.forEach(([glyph, label, fn]) => {
       const b = el('button', 'icon');
       b.dataset.key = 'bar:' + label;
-      if (glyph.endsWith('.svg')) {
-        const img = el('img', 'glyph');
-        img.src = glyph; img.alt = '';
+      if (glyph === 'perfil' && state.user?.avatar) {
+        const img = el('img', 'glyph avatar');
+        img.src = state.user.avatar; img.alt = '';
         b.append(img, el('span', 'label', label));
-      } else b.append(el('span', 'glyph', glyph), el('span', 'label', label));
+      } else b.append(el('span', 'glyph', glyph === 'perfil' ? '◉' : glyph),
+        el('span', 'label', label));
       b.setAttribute('aria-label', label);
       b.addEventListener('click', fn);
       bar.append(b);
@@ -343,8 +530,8 @@
     });
 
     $('#hint').textContent = state.platform === 'win32'
-      ? 'Botón guía o B para volver · Si el juego va en pantalla completa exclusiva o Windows reserva el botón guía, usa modo ventana sin bordes o Ctrl+Alt+G'
-      : 'Botón guía o B para volver · La música sigue en segundo plano mientras juegas';
+      ? 'Centro de control · Botón guía o B para volver · Si el juego va en pantalla completa exclusiva o Windows reserva el botón guía, usa ventana sin bordes o Ctrl+Alt+G'
+      : 'Centro de control · Botón guía o B para volver · La música sigue en segundo plano mientras juegas';
     setFocusables(focus, keepFocus);
   }
 
@@ -381,9 +568,26 @@
     act('resume');
   }
 
+  // Clic fuera cierra la superposición (como B/guía) y el fondo queda
+  // bloqueado: esta ventana cubre toda la pantalla, así que mouse,
+  // teclado y mando son solo de la superposición mientras está abierta.
+  $('#scrim').addEventListener('click', e => {
+    if (Date.now() - shownAt < 400) return; // clic que la abrió
+    if (e.target.closest('button, .card, #panel, .controls')) return;
+    if (panel) { panel = null; render(state, true); return; }
+    back();
+  });
+  $('#confirm').addEventListener('click', e => {
+    if (e.target === $('#confirm')) closeConfirm();
+  });
+  addEventListener('contextmenu', e => e.preventDefault());
+  addEventListener('wheel', e => {
+    if (!e.target.closest('#cards, #bg-apps')) e.preventDefault();
+  }, { passive: false });
   addEventListener('keydown', e => {
     const k = e.key;
-    if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter', ' '].includes(k)) e.preventDefault();
+    if (['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter', ' ', 'Tab'].includes(k)) e.preventDefault();
+    if (k === 'Tab') { move(e.shiftKey ? -1 : 1, 0); return; }
     if (k === 'ArrowRight') move(1, 0);
     else if (k === 'ArrowLeft') move(-1, 0);
     else if (k === 'ArrowDown') move(0, 1);
@@ -431,7 +635,7 @@
     setTimeout(poll, 16);
   })();
 
-  window.overlayApi.onShow?.(() => { suppressUntilRelease = true; });
+  window.overlayApi.onShow?.(() => { suppressUntilRelease = true; shownAt = Date.now(); panel = null; });
   window.overlayApi.onState(s => render(s, false));
   window.overlayApi.getState().then(s => render(s, false)).catch(() => render(state, false));
   // Refresca el mini reproductor mientras la superposición está abierta.

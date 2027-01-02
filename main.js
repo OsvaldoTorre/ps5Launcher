@@ -1,6 +1,6 @@
 // Electron de castLabs (ECS): trae Widevine, sin el cual Spotify,
 // Netflix y compañía no pueden reproducir su contenido protegido.
-const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session, globalShortcut, components } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, screen, net, session, globalShortcut, components, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -375,6 +375,23 @@ async function mediaPlayback(id) {
     })()`, true);
   } catch { return null; }
 }
+// Datos del centro de control que solo conoce el launcher (trofeos
+// reales, actividad reciente, instalados): el renderer los manda y la
+// única superposición los muestra igual en launcher, Media/web y juegos.
+let ccSnapshot = null;
+ipcMain.handle('multitask:cc-snapshot', (_e, snap) => {
+  const str = v => typeof v === 'string' ? v.slice(0, 160) : '';
+  const num = v => Math.max(0, Math.floor(Number(v) || 0));
+  ccSnapshot = snap && typeof snap === 'object' ? {
+    recentTitle: str(snap.recentTitle),
+    trophiesUnlocked: num(snap.trophiesUnlocked),
+    trophiesTotal: num(snap.trophiesTotal),
+    trophiesText: str(snap.trophiesText),
+    installed: num(snap.installed),
+    mediaCount: num(snap.mediaCount) || 12
+  } : null;
+  return { ok: true };
+});
 async function multitaskState() {
   const apps = mediaAppList();
   // Sin esperar para siempre a una app ocupada: la superposición
@@ -392,6 +409,18 @@ async function multitaskState() {
     web: (webEntry && webWindowInfo(webEntry[0], webEntry[1]))
       || (fgWeb ? webWindowInfo(fgWeb.id, fgWeb) : null),
     returnTo: overlayReturn,
+    // Una sola superposición en launcher, Media/web y juegos: lleva
+    // también usuario, espacio y grabación, como el antiguo centro
+    // de control interno (ya no hay dos interfaces).
+    user: { name: activeUser()?.name || 'Jugador',
+      avatar: (() => { try { return publicUser(activeUser()).avatar || ''; } catch { return ''; } })() },
+    cc: ccSnapshot,
+    online: (() => { try { return net.online; } catch { return null; } })(),
+    volume: process.platform === 'linux' ? await linuxVolume().catch(() => null)
+      : process.platform === 'win32' ? { percent: null, muted: null, windowsKeys: true } : null,
+    storage: (() => { try { const st = fs.statfsSync(os.homedir());
+      return { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch { return null; } })(),
+    recording: recording ? { active: true, startedAt: recording.startedAt } : { active: false },
     platform: process.platform
   };
 }
@@ -402,6 +431,88 @@ function sendMultitaskState() {
       apps: mediaAppList()
     });
 }
+
+// ---------- Captura y grabación desde la superposición ----------
+// Se guardan en las carpetas que ya muestra la galería del launcher:
+// Imágenes/ps5Launcher (Capturas y fotos) y Videos/ps5Launcher.
+let recording = null; // { startedAt, file, stream, bytes }
+function captureFolder(kind) {
+  const base = mediaFolderPath(kind === 'video' ? 'videos' : 'pictures')
+    || path.join(os.homedir(), kind === 'video' ? 'Videos' : 'Pictures');
+  const dir = path.join(base, 'ps5Launcher');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+function captureName(prefix, ext) {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const ctx = (runningGame?.title || overlayReturn?.kind || 'launcher')
+    .replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'launcher';
+  return `${prefix}-${ctx}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
+}
+function notify(title, body) {
+  try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch {}
+}
+// Captura de la pantalla de fondo, sin la superposición encima: se
+// oculta un instante, se captura y la misma superposición vuelve con
+// el aviso. En pantalla completa exclusiva el sistema puede entregar
+// un fotograma vacío; se dice, no se guarda una captura negra falsa.
+async function takeScreenshot() {
+  const backWin = overlayBackgroundWin;
+  const display = backWin && !backWin.isDestroyed()
+    ? screen.getDisplayMatching(backWin.getBounds()) : screen.getPrimaryDisplay();
+  hideOverlay();
+  await new Promise(r => setTimeout(r, 420));
+  let result;
+  try {
+    const scale = display.scaleFactor || 1;
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: Math.round(display.size.width * scale),
+        height: Math.round(display.size.height * scale) }
+    });
+    const src = sources.find(x => String(x.display_id) === String(display.id)) || sources[0];
+    if (!src || src.thumbnail.isEmpty())
+      result = { ok: false, error: 'No se pudo capturar esta pantalla. Si el juego va en pantalla completa exclusiva, prueba en ventana sin bordes.' };
+    else {
+      const file = path.join(captureFolder('image'), captureName('captura', 'png'));
+      fs.writeFileSync(file, src.thumbnail.toPNG());
+      result = { ok: true, file, message: 'Captura guardada en Capturas y fotos.' };
+      notify('Captura guardada', path.basename(file));
+    }
+  } catch (e) {
+    result = { ok: false, error: 'No se pudo tomar la captura: ' + (e.message || e) };
+  }
+  await showOverlay();
+  return { ...result, state: await multitaskState() };
+}
+function prepareRecording() {
+  if (recording) return { ok: false, error: 'Ya hay una grabación en curso.' };
+  const file = path.join(captureFolder('video'), captureName('grabacion', 'webm'));
+  recording = { startedAt: Date.now(), file, bytes: 0,
+    stream: fs.createWriteStream(file) };
+  recording.stream.on('error', () => {});
+  return { ok: true };
+}
+async function finishRecording(cancel = false) {
+  if (!recording) return { ok: false, error: 'No hay grabación en curso.' };
+  const rec = recording; recording = null;
+  await new Promise(r => rec.stream.end(r));
+  if (cancel || !rec.bytes) {
+    try { fs.unlinkSync(rec.file); } catch {}
+    return cancel ? { ok: true } : { ok: false, error: 'La grabación quedó vacía y no se guardó.' };
+  }
+  notify('Grabación guardada', path.basename(rec.file));
+  return { ok: true, file: rec.file,
+    message: 'Grabación guardada en Videos.', state: await multitaskState() };
+}
+ipcMain.handle('overlay:recording-chunk', (_e, data) => {
+  if (!recording || !data) return { ok: false };
+  const buf = Buffer.from(data);
+  recording.bytes += buf.length;
+  recording.stream.write(buf);
+  return { ok: true };
+});
+
 // El botón guía se intercepta SIEMPRE, también desde el propio
 // launcher: antes los atajos solo se registraban con un juego o una
 // app de Media abierta, así que desde el inicio Windows conservaba
@@ -1706,6 +1817,33 @@ ipcMain.handle('overlay:action', async (_e, action, id) => {
       try { entry.win.loadURL(r.reloadUrl); } catch {}
       return { ok: true, message: 'Datos de ' + r.site + ' borrados. Vuelve a intentarlo.' };
     }
+    case 'capture':
+      return takeScreenshot();
+    case 'record-prepare':
+      return prepareRecording();
+    case 'record-started':
+      // La superposición se retira para grabar limpio; botón guía la
+      // trae de vuelta (la misma) para detener.
+      hideOverlay(); resumeReturn();
+      notify('Grabando', 'Botón guía para abrir la superposición y detener.');
+      return { ok: true };
+    case 'record-cancel':
+      return finishRecording(true);
+    case 'record-finished':
+      return finishRecording(false);
+    case 'system-volume-up': case 'system-volume-down': case 'system-volume-mute': {
+      const r = await osAction(action.replace('system-', ''), overlayWin);
+      return { ...r, state: await multitaskState() };
+    }
+    case 'navigate': {
+      if (!['library', 'captures', 'profile', 'settings', 'trophies', 'storage',
+        'controllers', 'power', 'store', 'activity'].includes(id))
+        return { ok: false, error: 'Destino no válido.' };
+      overlayReturn = null; hideOverlay(); suspendAllMedia(true); focusLauncher();
+      if (mainWin && !mainWin.isDestroyed())
+        mainWin.webContents.send('multitask:navigate', id);
+      return { ok: true };
+    }
     case 'refresh':
       return { ok: true, state: await multitaskState() };
     default:
@@ -1775,8 +1913,7 @@ ipcMain.handle('os:info', async () => {
   };
 });
 // Solo acciones de una lista blanca: el renderer nunca manda comandos.
-ipcMain.handle('os:action', async (e, action) => {
-  const win = BrowserWindow.fromWebContents(e.sender);
+async function osAction(action, win) {
   const isWin = process.platform === 'win32';
   const isLinux = process.platform === 'linux';
   const openSettings = async (winUri, linuxCmds) => {
@@ -1848,7 +1985,9 @@ ipcMain.handle('os:action', async (e, action) => {
     default:
       return { ok: false, error: 'Acción no válida.' };
   }
-});
+}
+ipcMain.handle('os:action', (e, action) =>
+  osAction(action, BrowserWindow.fromWebContents(e.sender)));
 
 // Una sola instancia: el botón guía (ms-gamingoverlay) con el
 // launcher ya abierto llega aquí y abre la superposición, en vez de
@@ -1869,6 +2008,22 @@ app.whenReady().then(async () => {
   // Botón guía interceptado desde el arranque, estés donde estés.
   registerGuideProtocol();
   refreshGuideShortcuts();
+  // Grabación de pantalla desde la superposición: se entrega la
+  // pantalla principal sin selector del sistema; en Windows también
+  // el audio del sistema (loopback). Sin audio, la superposición
+  // reintenta solo video y lo dice si falla.
+  try {
+    session.defaultSession.setDisplayMediaRequestHandler(async (_req, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        const primary = screen.getPrimaryDisplay();
+        const src = sources.find(x => String(x.display_id) === String(primary.id)) || sources[0];
+        if (!src) return callback({});
+        callback(process.platform === 'win32'
+          ? { video: src, audio: 'loopback' } : { video: src });
+      } catch { callback({}); }
+    }, { useSystemPicker: false });
+  } catch {}
   // Widevine se instala/actualiza antes de abrir ventanas para que
   // Spotify y Netflix puedan reproducir desde la primera vez. Si no
   // hay internet o falla, el launcher abre igual y las apps avisan.

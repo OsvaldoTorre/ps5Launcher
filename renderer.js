@@ -1970,14 +1970,12 @@
     $('#detail').hidden = true;
     $('#all-apps').hidden = true;
     $('#tv-guide').hidden = true;
-    $('#control-center').hidden = true;
     $('#local-media').hidden = true;
     $('#game-detail').hidden = true;
     $('#edit-profile').hidden = true;
     keyboard.hide();
     document.querySelectorAll('#local-media-preview video, #local-media-preview audio')
       .forEach(m => { m.pause(); m.removeAttribute('src'); });
-    ccPanel = null;
     oskTarget = null;
     oskReturn = null;
     const wasAllApps = overlay === 'allapps';
@@ -2377,7 +2375,7 @@
     { id: 'sound', name: 'Sonido', glyph: '♫', note: 'Volumen del sistema y sonidos del launcher.' },
     { id: 'storage', name: 'Almacenamiento', glyph: '▤', note: 'Espacio libre, caché del navegador del launcher y datos de páginas.' },
     { id: 'controllers', name: 'Accesorios', glyph: '✚', note: 'Mandos conectados y Bluetooth del sistema.' },
-    { id: 'notifications', name: 'Notificaciones', glyph: '✉', note: 'Avisos del centro de control y sonidos.' },
+    { id: 'notifications', name: 'Notificaciones', glyph: '✉', note: 'Avisos de la superposición y sonidos.' },
     { id: 'captures', name: 'Capturas y galería', glyph: '▦', note: 'Tus capturas, videos y música de esta PC.' },
     { id: 'power', name: 'Energía', glyph: '⏻', note: 'Suspender, reiniciar o apagar la PC. Todo pide confirmación.' },
     { id: 'launcher', name: 'Launcher', glyph: '⌂', note: 'Perfil, biblioteca y salir al escritorio.' }
@@ -2702,7 +2700,7 @@
           localStorage.setItem('launcherSounds', launcherSounds ? 'on' : 'off');
           paintSettings();
         }),
-        row('Centro de control', 'Pulsa Inicio en el teclado o el botón guía del mando en cualquier pantalla.', '⌂', () => { closeOverlay(); openControlCenter(); })
+        row('Superposición', 'La misma en launcher, Media y juegos: Inicio, F1 o botón guía. Continuar, música, captura y grabación.', '⌂', () => { closeOverlay(); openControlCenter(); })
       ];
       case 'storage': {
         const st = info.storage;
@@ -2735,7 +2733,7 @@
         ];
       }
       case 'notifications': return [
-        row('Centro de control', 'Tus avisos locales: trofeos, mando, conexión y espacio.', '›', () => { closeOverlay(); openControlCenter('notifications'); }),
+        row('Superposición', 'Usuario, espacio libre, música en segundo plano, captura y grabación.', '›', () => { closeOverlay(); openControlCenter('notifications'); }),
         row('Sonidos del launcher', 'Sonidos al moverte, aceptar y volver.', launcherSounds ? 'Activados' : 'Desactivados', () => {
           launcherSounds = !launcherSounds;
           localStorage.setItem('launcherSounds', launcherSounds ? 'on' : 'off');
@@ -3042,131 +3040,14 @@
   }
   $('#tv-back').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
 
-  // ---------- Centro de control, como el video (botón guía / Inicio) ----------
-  let ccPanel = null;
-  function ccCards() {
-    const t = trophyData();
-    const recent = t.playedGames.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0];
-    const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
-    const st = osInfo?.storage;
-    return [
-      ['Actividad', recent ? recent.title : 'Sin actividad todavía',
-        recent ? 'Continuar jugando' : 'Inicia un juego y aparecerá aquí',
-        () => { closeOverlay(); if (recent) launchGame(recent); else { sel = LIB; zone = 'library'; render(); } }],
-      ['Trofeos', t.total ? t.unlocked + ' de ' + t.total + ' logros' : 'Sin logros todavía', platformAchText(t),
-        () => { closeOverlay(); openProfile('trofeos'); }],
-      ['Almacenamiento', st ? fmtGB(st.free) + ' libres' : 'Calculando…',
-        st ? 'de ' + fmtGB(st.total) + ' en esta PC' : 'Espacio en esta PC',
-        () => { closeOverlay(); openSettings('storage'); }],
-      ['Mando', pads.length ? 'Conectado' : 'Sin mando', pads.length ? pads[0].id.replace(/\s*\(.*\)\s*/g, '').slice(0, 34) : 'Conecta uno y pulsa un botón',
-        () => { closeOverlay(); openSettings('controllers'); }],
-      ['Media', MEDIA_APPS.length + ' apps', 'YouTube, Netflix, Spotify y más',
-        () => { closeOverlay(); setTab('media'); }],
-      ['Tienda', 'Ofertas y gratis', 'Steam, Epic Games y GOG',
-        () => { closeOverlay(); sel = STORE; openStoreSection(); }]
-    ];
-  }
-  function renderControlCenter() {
-    const cardsBox = $('#cc-cards');
-    cardsBox.replaceChildren();
-    ccCards().forEach(([kicker, title, sub, action]) => {
-      const card = el('button', 'cc-card');
-      card.append(el('div', 'a-kicker', kicker), el('div', 'a-title', title), el('div', 'a-sub', sub));
-      card.addEventListener('click', action);
-      cardsBox.append(card);
-    });
-    const bar = $('#cc-bar');
-    bar.replaceChildren();
-    const icons = [
-      ['⌂', 'Inicio', () => { closeOverlay(); setTab('games'); zone = 'row'; render(); }],
-      ['▦', 'Biblioteca', () => { closeOverlay(); sel = LIB; zone = 'library'; render(); }],
-      ['✉', 'Notificaciones', () => { ccPanel = ccPanel === 'notifications' ? null : 'notifications'; renderControlCenter(); }],
-      ['▶', 'Media', () => { closeOverlay(); setTab('media'); }],
-      ['♫', 'Sonido', () => { ccPanel = ccPanel === 'sound' ? null : 'sound'; renderControlCenter(); }],
-      ['✚', 'Accesorios', () => { closeOverlay(); openSettings('controllers'); }],
-      ['⚙', 'Ajustes', () => { closeOverlay(); openSettings(); }],
-      ['⏻', 'Energía', () => { closeOverlay(); openSettings('power'); }]
-    ];
-    icons.forEach(([glyph, label, action]) => {
-      const b = el('button', 'cc-icon');
-      b.append(el('span', 'cc-glyph', glyph), el('span', 'cc-label', label));
-      b.setAttribute('aria-label', label);
-      b.addEventListener('click', action);
-      bar.append(b);
-    });
-    const profileBtn = el('button', 'cc-icon cc-profile');
-    const img = el('img'); img.src = profile.avatar || 'assets/avatar.png'; img.alt = '';
-    profileBtn.append(img, el('span', 'cc-label', 'Perfil'));
-    profileBtn.addEventListener('click', () => { closeOverlay(); openProfile(); });
-    bar.insertBefore(profileBtn, bar.children[3]);
-    renderCcPanel();
-    overlayFocus = [...cardsBox.querySelectorAll('.cc-card'),
-      ...$('#cc-panel').querySelectorAll('button'), ...bar.querySelectorAll('.cc-icon')];
-    overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
-    paintOverlayFocus();
-  }
-  function renderCcPanel() {
-    const panel = $('#cc-panel');
-    panel.replaceChildren();
-    panel.hidden = !ccPanel;
-    if (!ccPanel) return;
-    panel.className = ccPanel === 'sound' ? 'cc-panel side-right' : 'cc-panel side-left';
-    if (ccPanel === 'notifications') {
-      const t = trophyData();
-      const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
-      panel.append(el('h3', '', 'Notificaciones'));
-      const notes = [
-        ['Logros', t.total ? t.unlocked + ' de ' + t.total + ' conseguidos' : 'Conecta tus cuentas para verlos'],
-        ['Biblioteca', t.installed + ' juegos instalados listos'],
-        ['Mando', pads.length ? 'Conectado' : 'Sin mando conectado'],
-        ['Conexión', osInfo ? (osInfo.online ? 'En línea' : 'Sin conexión') : 'Comprobando…']
-      ];
-      notes.forEach(([title, sub]) => {
-        const row = el('div', 'cc-note');
-        row.append(el('div', 'cc-note-title', title), el('div', 'cc-note-sub', sub));
-        panel.append(row);
-      });
-    } else {
-      panel.append(el('h3', '', 'Sonido'));
-      const vol = osInfo?.volume;
-      const volRow = el('div', 'cc-sound-row');
-      volRow.append(el('span', '', 'Volumen'));
-      const minus = el('button', 'cc-step', '−');
-      const value = el('span', 'cc-vol-value', vol ? (vol.muted ? 'Silenciado' : vol.percent == null ? 'Editable' : vol.percent + '%') : 'Editable');
-      const plus = el('button', 'cc-step', '+');
-      const change = async action => {
-        if (!vol) { const r = await osAction(action); if (r.volume) { osInfo.volume = r.volume; renderControlCenter(); } else if (!r.ok) toast(r.error); return; }
-        const r = await osAction(action);
-        if (r.volume) { osInfo.volume = r.volume; renderControlCenter(); }
-      };
-      minus.addEventListener('click', () => change('volume-down'));
-      plus.addEventListener('click', () => change('volume-up'));
-      volRow.append(minus, value, plus);
-      panel.append(volRow);
-      const bar = el('div', 'cc-vol-bar');
-      const fill = el('div', 'cc-vol-fill');
-      fill.style.width = (vol && !vol.muted && vol.percent != null ? vol.percent : vol ? 50 : 0) + '%';
-      bar.append(fill);
-      panel.append(bar);
-      const soundsBtn = el('button', 'cc-panel-btn',
-        'Sonidos del launcher: ' + (launcherSounds ? 'Activados' : 'Desactivados'));
-      soundsBtn.addEventListener('click', () => {
-        launcherSounds = !launcherSounds;
-        localStorage.setItem('launcherSounds', launcherSounds ? 'on' : 'off');
-        renderControlCenter();
-      });
-      panel.append(soundsBtn);
-    }
-  }
-  function openControlCenter(panelName) {
+  // Una sola superposición: Inicio/F1, el reloj, el botón guía y
+  // dentro de Media/web/juegos abren la misma (overlay.html), con
+  // continuar, mini reproductor, captura y grabación. Ya no hay un
+  // centro de control interno aparte.
+  function openControlCenter() {
     stopMediaTrailer();
-    if (overlay === 'cc') { closeOverlay(); return; }
-    ccPanel = panelName || null;
-    $('#control-center').hidden = false;
-    overlay = 'cc';
-    overlayIdx = 0;
-    renderControlCenter();
-    refreshOsInfo().then(() => { if (overlay === 'cc') renderControlCenter(); });
+    if (overlay) closeOverlay();
+    window.api.showOverlay({ kind: 'launcher' });
   }
   $('#clock').addEventListener('click', () => openControlCenter());
 
@@ -3338,7 +3219,7 @@
   });
 
   // Mando: cruceta/stick izquierdo, A aceptar, B volver, X acción,
-  // Y buscar, LB/RB Games/Media, LT/RT avanzar, guía centro de control.
+  // Y buscar, LB/RB Games/Media, LT/RT avanzar, guía superposición.
   const held = {};
   let externalOverlayOpen = false;
   window.api.onOverlayVisibility?.(open => {
@@ -3421,9 +3302,42 @@
 
   // Superposición multitarea: volver a Inicio/Media desde el botón guía,
   // y aviso cuando una app queda sonando en segundo plano.
+  // La única superposición (centro de control) muestra trofeos y
+  // actividad reales: se los pasamos al proceso principal.
+  function sendCcSnapshot() {
+    try {
+      const t = trophyData();
+      const recent = t.playedGames.slice()
+        .sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0];
+      window.api.sendCcSnapshot({
+        recentTitle: recent?.title || '',
+        trophiesUnlocked: t.unlocked, trophiesTotal: t.total,
+        trophiesText: platformAchText(t),
+        installed: t.installed, mediaCount: MEDIA_APPS.length
+      }).catch(() => {});
+    } catch {}
+  }
+  sendCcSnapshot();
+  setInterval(sendCcSnapshot, 4000);
   window.api.onMultitaskNavigate(where => {
     closeOverlay();
     if (where === 'media') setTab('media');
+    else if (where === 'library') { setTab('games'); sel = LIB; zone = 'library'; render(); }
+    else if (where === 'captures') openLocalMedia('pictures', 'Capturas y fotos');
+    else if (where === 'profile') openProfile();
+    else if (where === 'trophies') openProfile('trofeos');
+    else if (where === 'settings') openSettings();
+    else if (where === 'storage') openSettings('storage');
+    else if (where === 'controllers') openSettings('controllers');
+    else if (where === 'power') openSettings('power');
+    else if (where === 'store') { setTab('games'); sel = STORE; openStoreSection(); }
+    else if (where === 'activity') {
+      const t = trophyData();
+      const recent = t.playedGames.slice()
+        .sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0];
+      if (recent) launchGame(recent);
+      else { setTab('games'); sel = LIB; zone = 'library'; render(); }
+    }
     else { setTab('games'); zone = 'row'; render(); }
   });
   window.api.onMultitaskChanged(state => {

@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   listMediaFolder: id => ipcRenderer.invoke('media:list-folder', id),
   openLocalFile: path => ipcRenderer.invoke('media:open-file', path),
   multitaskState: () => ipcRenderer.invoke('multitask:state'),
+  sendCcSnapshot: snap => ipcRenderer.invoke('multitask:cc-snapshot', snap),
   showOverlay: returnTo => ipcRenderer.invoke('multitask:show-overlay', returnTo),
   toggleOverlay: returnTo => ipcRenderer.invoke('multitask:toggle-overlay', returnTo),
   onOverlayVisibility: fn => ipcRenderer.on('overlay:visibility', (_e, open) => fn(open)),
