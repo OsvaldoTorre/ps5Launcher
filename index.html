@@ -9,9 +9,9 @@
 <body data-tab="games" data-zone="row">
   <div id="bg">
     <div class="layer"></div><div class="layer"></div>
-    <video id="system-hero-video" muted loop playsinline aria-hidden="true"></video>
+    <video id="system-hero-video" muted loop playsinline disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
     <div id="media-trailer" aria-hidden="true">
-      <video id="media-trailer-video" muted loop playsinline preload="none"></video>
+      <video id="media-trailer-video" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none"></video>
       <iframe id="media-trailer-frame" title="" tabindex="-1" allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
     </div>
   </div>
@@ -56,7 +56,7 @@
   </section>
 
   <main id="hero">
-    <video id="bg-video" muted loop playsinline></video>
+    <video id="bg-video" muted loop playsinline disablepictureinpicture disableremoteplayback></video>
     <div class="info">
       <div id="gl-main"></div>
       <div id="gl-meta"></div>

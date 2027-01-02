@@ -70,6 +70,26 @@
   let activeSystemVideo = '';
   let lastScrollSound = 0;
 
+  // Fondo limpio, sin controles multimedia: los videos de fondo
+  // (trailers de Media/Games) no deben registrar sesión multimedia,
+  // porque Windows muestra su aviso con anterior/pausa/siguiente.
+  // Se limpia al arrancar y al parar cada video de fondo; el embed
+  // de YouTube lo limpia el proceso principal dentro de su marco.
+  function clearBackgroundMediaSession() {
+    try {
+      if (!navigator.mediaSession) return;
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+      for (const action of ['play', 'pause', 'previoustrack', 'nexttrack',
+        'seekbackward', 'seekforward', 'seekto', 'stop'])
+        try { navigator.mediaSession.setActionHandler(action, null); } catch {}
+    } catch {}
+  }
+  for (const v of [bgVideo, systemHeroVideo]) {
+    v.controls = false;
+    v.addEventListener('play', clearBackgroundMediaSession);
+  }
+
   function playSystemSound(name) {
     if (!launcherSounds) return;
     const source = systemSounds[name];
@@ -403,8 +423,11 @@
   let mediaTrailerTimer = null, mediaTrailerKey = '';
   const reducedMotionNow = () => matchMedia('(prefers-reduced-motion: reduce)').matches
     || localStorage.getItem('reduceMotion') === 'on';
+  mediaTrailerVideo.controls = false;
+  mediaTrailerVideo.addEventListener('play', clearBackgroundMediaSession);
   function stopMediaTrailer() {
     clearTimeout(mediaTrailerTimer); mediaTrailerTimer = null; mediaTrailerKey = '';
+    clearBackgroundMediaSession();
     document.body.dataset.mediaTrailer = 'off';
     mediaTrailerVideo.pause(); mediaTrailerVideo.removeAttribute('src'); mediaTrailerVideo.load();
     mediaTrailerFrame.removeAttribute('src');
@@ -2562,7 +2585,7 @@
     switch (SETTINGS_CATS[settingsCat].id) {
       case 'accounts': return accountRows(row);
       case 'screen': return [
-        row('Pantalla completa', 'El launcher ocupa toda la pantalla, como consola.', window.__fsState || '—', async () => {
+        row('Pantalla completa', 'El launcher ocupa toda la pantalla, como consola. Se guarda: al abrir vuelve como lo dejaste.', window.__fsState || '—', async () => {
           window.__fsState = await window.api.toggleFullscreen() ? 'Activada' : 'Desactivada';
           paintSettings();
         }),
@@ -2597,6 +2620,7 @@
           ? pads.map((g, i) => row('Mando ' + (i + 1), g.id, g.mapping === 'standard' ? 'Estándar' : 'Conectado', null))
           : [row('Sin mandos conectados', 'Conecta un mando por cable o Bluetooth y pulsa un botón.', '—', async () => { paintSettings(); })]),
         row('Actualizar mandos', 'Vuelve a buscar mandos conectados.', '›', () => paintSettings()),
+        row('Botón guía', 'Abre la superposición del launcher, no Game Bar de Windows. Alternativa en teclado: Ctrl+Alt+G.', '›', () => window.api.showOverlay({ kind: 'launcher' })),
         row('Cursor con mando', 'Al usar el mando, el cursor del mouse se oculta automáticamente.', document.body.classList.contains('controller-active') ? 'Oculto' : 'Visible', () => paintSettings())
       ];
       case 'accessibility': return [

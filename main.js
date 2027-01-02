@@ -301,16 +301,39 @@ function sendMultitaskState() {
       apps: mediaAppList()
     });
 }
+// El botón guía se intercepta SIEMPRE, también desde el propio
+// launcher: antes los atajos solo se registraban con un juego o una
+// app de Media abierta, así que desde el inicio Windows conservaba
+// el botón y trataba de abrir Game Bar (ms-gamingoverlay), con su
+// ventana de «necesitas una app nueva» si Game Bar no está instalado.
+// Win+G puede estar reservado por Windows en algunos equipos (el
+// registro devuelve false); Ctrl+Alt+G queda como alternativa fija.
+const guideShortcutState = {};
 function refreshGuideShortcuts() {
-  const active = !!runningGame || mediaWins.size > 0;
   for (const accel of ['Super+G', 'Control+Alt+G']) {
     try {
-      if (active && !globalShortcut.isRegistered(accel))
-        globalShortcut.register(accel, () => toggleOverlay());
-      else if (!active && globalShortcut.isRegistered(accel))
-        globalShortcut.unregister(accel);
-    } catch {}
+      if (!globalShortcut.isRegistered(accel))
+        guideShortcutState[accel] = globalShortcut.register(accel, () => toggleOverlay());
+      else guideShortcutState[accel] = true;
+    } catch { guideShortcutState[accel] = false; }
   }
+  return guideShortcutState;
+}
+// En Windows el botón guía del mando Xbox no llega como tecla: el
+// sistema abre el enlace ms-gamingoverlay:// de Game Bar. Si Game
+// Bar no está, sale el aviso de la foto y te saca del launcher. El
+// launcher se registra como la app que abre ese enlace, así el botón
+// guía abre su superposición en vez de Game Bar. Con el launcher
+// cerrado, el botón guía lo abre (como despertar la consola).
+let pendingGuideOverlay = process.argv.some(a => /^ms-gamingoverlay:/i.test(a || ''));
+function registerGuideProtocol() {
+  if (process.platform !== 'win32') return false;
+  try {
+    return app.isPackaged
+      ? app.setAsDefaultProtocolClient('ms-gamingoverlay')
+      : app.setAsDefaultProtocolClient('ms-gamingoverlay', process.execPath,
+          [path.resolve(process.argv[1] || '.')]);
+  } catch { return false; }
 }
 function createOverlayWindow() {
   if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
@@ -374,7 +397,14 @@ function hideOverlay() {
   // Solo despierta la app que queda en primer plano; las de fondo no.
   for (const [id, st] of mediaState) if (!st.background) setMediaSuspended(id, false);
 }
+let lastOverlayToggleAt = 0;
 function toggleOverlay(returnTo) {
+  // La misma pulsación puede llegar dos veces (atajo global y tecla
+  // en la ventana con foco, o botón guía y ms-gamingoverlay): sin
+  // esto abría y cerraba al instante y parecía que no hacía nada.
+  const now = Date.now();
+  if (now - lastOverlayToggleAt < 450) return;
+  lastOverlayToggleAt = now;
   if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
     suspendAllMedia(true);
     if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
@@ -528,12 +558,45 @@ async function mediaControl(id, action) {
     : { ok: false, error: 'Esa app no dejó controlar la reproducción desde aquí. Ábrela para hacerlo.' };
 }
 
+// ---------- Configuración de ventana guardada ----------
+// Pantalla completa o ventana (y tamaño/posición en ventana) se
+// guardan en datos del usuario y se aplican desde el arranque: si
+// dejaste el launcher a pantalla completa, abre a pantalla completa
+// sin pasar primero por ventana, y al revés. Solo lo cambian el
+// ajuste de Pantalla y F11; minimizar o abrir una app de Media no
+// pisa tu configuración.
+const windowFile = () => path.join(app.getPath('userData'), 'launcher-window.json');
+function readWindowSettings() {
+  const raw = readJson(windowFile(), {});
+  const b = raw.bounds || {};
+  const bounds = [b.x, b.y, b.width, b.height].every(Number.isFinite) &&
+    b.width >= 960 && b.height >= 540
+    ? { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) }
+    : null;
+  return { fullscreen: !!raw.fullscreen, bounds };
+}
+function saveWindowSettings(patch) {
+  try { writeJson(windowFile(), { ...readWindowSettings(), ...patch }); } catch {}
+}
+function setLauncherFullscreen(win, on) {
+  saveWindowSettings({ fullscreen: !!on });
+  if (win && !win.isDestroyed()) win.setFullScreen(!!on);
+  return !!on;
+}
+
 function createWindow() {
+  const saved = readWindowSettings();
+  // --fullscreen / --windowed fuerzan solo esta apertura.
+  const startFullscreen = process.argv.includes('--windowed') ? false
+    : process.argv.includes('--fullscreen') ? true : saved.fullscreen;
   const win = new BrowserWindow({
-    width: 1326, height: 764, minWidth: 960, minHeight: 540,
+    width: saved.bounds?.width || 1326, height: saved.bounds?.height || 764,
+    ...(saved.bounds ? { x: saved.bounds.x, y: saved.bounds.y } : {}),
+    minWidth: 960, minHeight: 540,
     backgroundColor: '#05070b',
     autoHideMenuBar: true,
     show: false,
+    fullscreen: startFullscreen,
     fullscreenable: true,
     title: 'Launcher',
     webPreferences: {
@@ -544,6 +607,17 @@ function createWindow() {
   });
   mainWin = win;
   win.on('closed', () => { if (mainWin === win) mainWin = null; });
+  // Tamaño/posición en ventana, para volver igual la próxima vez.
+  let boundsTimer = null;
+  const rememberBounds = () => {
+    clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(() => {
+      if (!win.isDestroyed() && !win.isFullScreen() && !win.isMinimized() && !win.isMaximized())
+        saveWindowSettings({ bounds: win.getBounds() });
+    }, 400);
+  };
+  win.on('resize', rememberBounds);
+  win.on('move', rememberBounds);
   win.setMenuBarVisibility(false);
   // Los trailers de Media van incrustados desde YouTube; sin Referer el embed
   // se bloquea al cargar el launcher desde archivo local.
@@ -554,22 +628,60 @@ function createWindow() {
       callback({ requestHeaders: details.requestHeaders });
     });
   win.once('ready-to-show', () => {
-    if (process.argv.includes('--fullscreen')) win.setFullScreen(true);
     win.show();
     win.focus();
+    // Abierto con el botón guía (ms-gamingoverlay): superposición encima.
+    if (pendingGuideOverlay) { pendingGuideOverlay = false; showOverlay({ kind: 'launcher' }); }
   });
   win.loadFile('index.html');
 
-  // F11 = pantalla completa. Win+G se intercepta mientras el launcher
-  // tiene el foco para que el botón guía no abra Game Bar de Windows;
-  // si Windows lo reserva en algún equipo, el centro de control sigue
-  // abriendo con el botón guía detectado por Gamepad API.
-  // Con juego o app de Media abierta, Win+G / Ctrl+Alt+G abren la
-  // superposición en vez de Game Bar (refreshGuideShortcuts).
+  // Fondo de Media limpio, sin controles multimedia: el trailer va
+  // incrustado de YouTube y ese reproductor registra sesión
+  // multimedia, así que Windows mostraba su aviso con
+  // anterior/pausa/siguiente sobre el fondo. Dentro de su marco se
+  // oculta toda su interfaz y se limpia la sesión; se repite porque
+  // YouTube la vuelve a registrar al repetir el video en bucle.
+  const cleanTrailerFrame = () => {
+    if (win.isDestroyed()) return;
+    for (const frame of win.webContents.mainFrame.framesInSubtree) {
+      if (!/youtube-nocookie\.com\/embed\//.test(frame.url || '')) continue;
+      frame.executeJavaScript(`(() => {
+        if (!document.getElementById('launcher-clean-bg')) {
+          const s = document.createElement('style');
+          s.id = 'launcher-clean-bg';
+          s.textContent = '.ytp-chrome-bottom,.ytp-chrome-top,.ytp-large-play-button,' +
+            '.ytp-ce-element,.ytp-pause-overlay,.ytp-watermark,.ytp-gradient-bottom,' +
+            '.ytp-gradient-top,.ytp-spinner,.ytp-endscreen-content{display:none!important}';
+          document.head.appendChild(s);
+        }
+        try {
+          if (navigator.mediaSession) {
+            navigator.mediaSession.metadata = null;
+            navigator.mediaSession.playbackState = 'none';
+            for (const a of ['play','pause','previoustrack','nexttrack',
+              'seekbackward','seekforward','seekto','stop'])
+              try { navigator.mediaSession.setActionHandler(a, null); } catch {}
+          }
+        } catch {}
+        return true;
+      })()`, true).catch(() => {});
+    }
+  };
+  const trailerCleaner = setInterval(cleanTrailerFrame, 1500);
+  win.on('closed', () => clearInterval(trailerCleaner));
+
+  // F11 = pantalla completa (y se guarda para el próximo arranque).
+  // Win+G y Ctrl+Alt+G abren la superposición también con el foco en
+  // el launcher, sin pasar por Game Bar; el botón guía del mando va
+  // por Gamepad API y, en Windows, por el enlace ms-gamingoverlay
+  // registrado arriba. Los atajos globales van siempre registrados
+  // (refreshGuideShortcuts), no solo con juego o Media abierta.
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
-    if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
-    if ((input.meta || input.key === 'Meta') && /^g$/i.test(input.key || '')) e.preventDefault();
+    if (input.key === 'F11') { setLauncherFullscreen(win, !win.isFullScreen()); e.preventDefault(); }
+    const guideKey = /^g$/i.test(input.key || '') &&
+      (input.meta || (input.control && input.alt));
+    if (guideKey) { e.preventDefault(); toggleOverlay({ kind: 'launcher' }); }
   });
 }
 
@@ -577,8 +689,7 @@ ipcMain.handle('window:is-fullscreen', e => BrowserWindow.fromWebContents(e.send
 ipcMain.handle('window:toggle-fullscreen', e => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (!win) return false;
-  win.setFullScreen(!win.isFullScreen());
-  return win.isFullScreen();
+  return setLauncherFullscreen(win, !win.isFullScreen());
 });
 ipcMain.handle('games:get', () => loadGames());
 ipcMain.handle('games:rescan', () => loadGames(true));
@@ -1413,7 +1524,25 @@ ipcMain.handle('os:action', async (e, action) => {
   }
 });
 
+// Una sola instancia: el botón guía (ms-gamingoverlay) con el
+// launcher ya abierto llega aquí y abre la superposición, en vez de
+// abrir otra copia o el aviso de Windows. Abrirlo de nuevo a mano
+// solo trae la ventana al frente.
+const gotSingleInstance = app.requestSingleInstanceLock();
+if (!gotSingleInstance) app.quit();
+app.on('second-instance', (_e, argv) => {
+  if ((argv || []).some(a => /^ms-gamingoverlay:/i.test(a || ''))) toggleOverlay();
+  else focusLauncher();
+});
+app.on('open-url', (e, url) => {
+  if (/^ms-gamingoverlay:/i.test(url || '')) { e.preventDefault(); toggleOverlay(); }
+});
+
 app.whenReady().then(async () => {
+  if (!gotSingleInstance) return;
+  // Botón guía interceptado desde el arranque, estés donde estés.
+  registerGuideProtocol();
+  refreshGuideShortcuts();
   // Widevine se instala/actualiza antes de abrir ventanas para que
   // Spotify y Netflix puedan reproducir desde la primera vez. Si no
   // hay internet o falla, el launcher abre igual y las apps avisan.

@@ -22,8 +22,13 @@ body[data-system-video="on"] #system-hero-video{opacity:.52}
 #media-trailer{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity .8s ease;pointer-events:none}
 body[data-media-trailer="on"] #media-trailer{opacity:.66}
 #media-trailer-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+/* Fondo limpio: ningún video de fondo muestra controles nativos
+   (anterior/pausa/siguiente) ni botones de reproducción. */
+#media-trailer-video::-webkit-media-controls,#bg-video::-webkit-media-controls,
+#system-hero-video::-webkit-media-controls{display:none!important}
 #media-trailer-frame{position:absolute;left:50%;top:50%;width:1540px;height:866px;border:0;
-  transform:translate(-50%,-50%);pointer-events:none;background:#000}
+  /* Escala extra: los bordes del reproductor (controles/título) quedan fuera. */
+  transform:translate(-50%,-50%) scale(1.18);pointer-events:none;background:#000}
 @media(prefers-reduced-motion:reduce){#media-trailer{display:none}}
 #bg-video{position:absolute;left:600px;top:-310px;width:560px;height:315px;object-fit:cover;
   border:1px solid rgba(255,255,255,.2);border-radius:18px;background:#080a0f;
@@ -1248,8 +1253,12 @@ body.controller-active,body.controller-active *{cursor:none!important}
 /* Ajustes finales de la auditoría de foco */
 .search-pill{padding-left:22px;padding-right:18px}
 #search-input{padding-left:2px;text-overflow:ellipsis}
-.welcome-user.focused,.avatar-choice.focused,#welcome-new-name.focused,
+#welcome-new-name.focused,
 .welcome-create-actions .pillbtn.focused{outline:var(--focus-outline);outline-offset:var(--focus-offset);box-shadow:var(--focus-shadow)}
+/* Selector de usuario: un solo foco, el anillo circular del avatar.
+   Sin marco rectangular sobre el botón (ni por .focused ni por foco DOM). */
+.welcome-user.focused,.welcome-user:focus,.welcome-user:focus-visible{outline:none;box-shadow:none}
+.avatar-choice.focused,.avatar-choice:focus-visible{outline:none}
 .boot-osk{position:relative;inset:auto;z-index:2;margin-top:18px;padding:0;background:none;backdrop-filter:none}
 .boot-osk[hidden]{display:none!important}
 #welcome-osk-value{min-height:42px;padding:9px 16px;border-radius:12px;background:rgba(255,255,255,.1);font-size:20px;text-align:left}
