@@ -67,7 +67,8 @@ function hydrateUser(u) {
     played: u.played && typeof u.played === 'object' ? u.played : {},
     manualGames: Array.isArray(u.manualGames) ? u.manualGames : [],
     // Plataforma elegida para juegos que están en varias plataformas.
-    gameOwners: u.gameOwners && typeof u.gameOwners === 'object' ? u.gameOwners : {}
+    gameOwners: u.gameOwners && typeof u.gameOwners === 'object' ? u.gameOwners : {},
+    favorites: Array.isArray(u.favorites) ? u.favorites.map(String) : []
   };
 }
 function readUsers() {
@@ -190,15 +191,18 @@ async function loadGames(force) {
     } else list.push({ ...ag });
   }
   const gameOwners = activeUser()?.gameOwners || {};
+  const favorites = new Set(activeUser()?.favorites || []);
   for (const g of list) {
     g.owners = g.owners || [];
     g.preferredOwnerKey = gameOwners[g.id] || '';
+    g.favorite = favorites.has(g.id);
   }
   list = list.filter(g => !g.hidden);
   let demo = false;
   if (!list.length) { list = readJson(DEMO, []); demo = true; } // sin juegos: se muestran ejemplos
   const played = readPlayed();
   list.forEach(g => {
+    g.favorite = favorites.has(g.id);
     g.lastPlayed = Math.max(g.lastPlayed || 0, played[g.id]?.last || 0);
     g.launches = played[g.id]?.launches || 0;
     g.demo = demo;
@@ -481,6 +485,23 @@ ipcMain.handle('profile:save', (_e, data) => {
   if (AVATAR_PRESETS[data?.avatarPreset]) { u.avatarPreset = data.avatarPreset; u.avatar = ''; }
   saveUsers();
   return { ok: true, profile: readProfile() };
+});
+ipcMain.handle('game:set-owner', (_e, id, accountKey) => {
+  const user = activeUser();
+  user.gameOwners = user.gameOwners || {};
+  user.gameOwners[String(id || '')] = String(accountKey || '');
+  saveUsers();
+  return { ok: true };
+});
+ipcMain.handle('game:toggle-favorite', (_e, id) => {
+  const user = activeUser();
+  user.favorites = user.favorites || [];
+  const key = String(id || '');
+  const at = user.favorites.indexOf(key);
+  if (at >= 0) user.favorites.splice(at, 1); else user.favorites.push(key);
+  saveUsers();
+  if (cache) for (const g of cache) if (g.id === key) g.favorite = at < 0;
+  return { ok: true, favorite: at < 0 };
 });
 async function pickFile(event, { title, filters }) {
   const win = BrowserWindow.fromWebContents(event.sender);

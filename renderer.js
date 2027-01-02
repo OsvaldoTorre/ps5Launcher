@@ -223,7 +223,7 @@
     : `radial-gradient(ellipse 45% 62% at 72% 42%, color-mix(in srgb, ${g.colors[0]} 80%, transparent), transparent 70%),
        radial-gradient(ellipse 36% 46% at 88% 72%, color-mix(in srgb, ${g.colors[1]} 65%, transparent), transparent 70%),
        linear-gradient(160deg, ${g.colors[2] || '#0b1020'}, #05070b)`;
-  const makeCover = g => { const c = el('div', 'cover'); c.style.background = coverBg(g); if (!g.cover) c.append(el('span', '', g.title)); return c; };
+  const makeCover = g => { const c = el('div', 'cover'); c.style.background = coverBg(g); if (!g.cover) c.append(el('span', '', g.title)); if (g.favorite) c.append(el('span', 'fav-badge', '♥')); return c; };
 
   // Nombre al lateral derecho del seleccionado, bajo los iconos no seleccionados, tras la etiqueta.
   const makeName = (title, tag) => {
@@ -565,6 +565,7 @@
         mainTabIdx = 0;
       } else if (dy > 0 && sel === WELCOME) { zone = 'widgets'; widgetIdx = 0; }
       else if (dy > 0 && sel === EXPLORE) {
+        resetFeedScroll('explore-viewport'); exploreIndex = 0;
         zone = 'explore';
         exploreZone = 'filters';
         exploreFilterIdx = Math.max(0, EXPLORE_FILTERS.indexOf(exploreFilter));
@@ -585,7 +586,7 @@
 
   // Juego en varias plataformas: se elige con cuál jugarlo y
   // queda guardado; con … se puede cambiar la elección.
-  function chooseOwner(g, owners) {
+  function chooseOwner(g, owners, launch = true) {
     $('#owner-choice-text').textContent =
       `«${g.title}» está en varias plataformas. Elige con cuál jugarlo; la sesión cambiará sola a esa cuenta.`;
     const list = $('#owner-choice-list');
@@ -600,7 +601,9 @@
         $('#owner-choice').hidden = true;
         overlay = null; overlayFocus = [];
         g.preferredOwnerKey = owner.accountKey;
-        launchGame(g, owner.accountKey);
+        if (launch) launchGame(g, owner.accountKey);
+        else { window.api.setGameOwner?.(g.id, owner.accountKey).catch(() => {});
+          toast(`«${g.title}» se jugará con ${owner.accountName || 'tu cuenta'} de ${STORE_NAME[owner.store] || owner.store}.`); }
       });
       list.append(btn);
       buttons.push(btn);
@@ -667,6 +670,7 @@
     if (zone === 'widgets') { document.querySelectorAll('.widget')[widgetIdx]?.click(); return; }
     if (sel === WELCOME) { zone = 'widgets'; widgetIdx = 0; render(); return; }
     if (sel === EXPLORE) {
+      resetFeedScroll('explore-viewport'); exploreIndex = 0;
       zone = 'explore';
       exploreZone = 'filters';
       exploreFilterIdx = Math.max(0, EXPLORE_FILTERS.indexOf(exploreFilter));
@@ -736,10 +740,66 @@
   $('#play').addEventListener('click', () => { zone = 'play'; btn = 0; render(); activate(); });
   $('#more').addEventListener('click', () => {
     const g = games[sel - GAME_OFFSET];
-    if (!g) return;
-    if ((g.owners || []).length > 1) { chooseOwner(g, g.owners); return; }
-    const owner = (g.owners || [])[0];
-    toast(`${g.title} · ${STORE_NAME[g.store] || 'Local'}${owner?.accountName ? ' · cuenta ' + owner.accountName : ''} · ${isInstalled(g) ? 'Instalado' : 'No instalado'}${g.launches ? ' · ' + g.launches + ' inicios' : ''}`);
+    if (g) openGameMenu(g);
+  });
+  // Menú de los tres puntitos junto a Jugar: logros, favorito,
+  // cuenta/plataforma, tienda y biblioteca.
+  function openGameMenu(g) {
+    const owners = g.owners || [];
+    const owner = owners.find(o => o.accountKey === g.preferredOwnerKey) || owners[0];
+    $('#game-menu-title').textContent = g.title;
+    $('#game-menu-text').textContent = [
+      owner ? `${STORE_NAME[owner.store] || owner.store}${owner.accountName ? ' · ' + owner.accountName : ''}` : 'En esta PC',
+      isInstalled(g) ? 'Instalado' : 'Sin instalar',
+      g.favorite ? '♥ Favorito' : ''
+    ].filter(Boolean).join(' · ');
+    const list = $('#game-menu-list'); list.replaceChildren();
+    const buttons = [];
+    const add = (label, hint, action) => {
+      const btn = el('button', 'owner-choice-btn');
+      btn.append(el('span', 'owner-name', label), el('span', 'owner-store', hint || ''));
+      btn.addEventListener('click', () => {
+        $('#game-menu').hidden = true;
+        overlay = null; overlayFocus = [];
+        action();
+      });
+      list.append(btn); buttons.push(btn);
+    };
+    add('Ver logros', 'Ventana del juego', () => openGameDetail(g));
+    add(g.favorite ? 'Quitar de favoritos' : 'Marcar como favorito', '♥', async () => {
+      try {
+        const r = await window.api.toggleFavorite(g.id);
+        g.favorite = !!r.favorite;
+        toast(g.favorite ? `♥ «${g.title}» en favoritos.` : `«${g.title}» ya no es favorito.`);
+        const cover = tiles[sel]?.querySelector('.cover');
+        cover?.querySelector('.fav-badge')?.remove();
+        if (g.favorite && cover) cover.append(el('span', 'fav-badge', '♥'));
+        render(true);
+      } catch (err) { toast('No se pudo guardar el favorito: ' + err.message); }
+    });
+    if (owners.length > 1)
+      add('Elegir cuenta para jugar', owners.map(o => STORE_NAME[o.store] || o.store).join(' / '),
+        () => chooseOwner(g, owners, false));
+    if (owner || (g.store && g.store !== 'local'))
+      add(isInstalled(g) ? 'Abrir en su tienda' : 'Descargar desde su tienda',
+        STORE_NAME[owner?.store || g.store] || '', async () => {
+          const d = await window.api.downloadGame(g.id, owner?.accountKey);
+          if (!d.ok && d.needsOwnerChoice) chooseOwner(g, d.owners);
+          else if (!d.ok) toast(d.error, 6000);
+          else if (d.notice) toast(d.notice, 6000);
+        });
+    add('Ver en Biblioteca', 'Tu colección', () => {
+      openLibrary();
+      const input = $('#lib-search');
+      if (input) { input.value = g.title; input.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    $('#game-menu').hidden = false;
+    setOverlay('game-menu', [...buttons, $('#game-menu-cancel')]);
+  }
+  $('#game-menu-cancel').addEventListener('click', () => {
+    playSystemSound('back');
+    $('#game-menu').hidden = true;
+    closeOverlay();
   });
 
 
@@ -753,8 +813,6 @@
     const box = $('#welcome-widgets');
     if (!box) return;
     const t = trophyData();
-    const unlocked = t.defs.filter(x => x.unlocked);
-    const byTier = tier => unlocked.filter(x => x.tier === tier).length;
     const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
     const pad = pads[0];
     const recent = t.playedGames.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0];
@@ -770,9 +828,9 @@
       pad ? pad.id.replace(/\s*\(.*\)\s*/g, '').slice(0, 42) : 'Conecta un mando y pulsa un botón',
       () => openSettings('controllers'),
       { ring: !!pad, glyph: '✚' });
-    add('Trofeos', 'Total: ' + unlocked.length,
-      '🏆 ' + (byTier('gold') + byTier('platinum')) + '   🏆 ' + byTier('silver') + '   🏆 ' + byTier('bronze') + '  ·  Nivel ' + (1 + Math.floor(t.points / 100)),
-      () => openProfile());
+    add('Trofeos', t.total ? t.unlocked + ' de ' + t.total + ' logros' : 'Sin logros todavía',
+      platformAchText(t),
+      () => openProfile('trofeos'));
     add('Actividad reciente', recent ? recent.title : 'Sin actividad todavía',
       recent ? (recent.launches || 0) + ((recent.launches || 0) === 1 ? ' inicio' : ' inicios') +
         (recent.lastPlayed ? ' · ' + new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' }).format(new Date(recent.lastPlayed)) : '')
@@ -810,23 +868,23 @@
   function renderProgressCard(g) {
     const card = $('#progress-card');
     if (!g) { card.replaceChildren(); return; }
-    const t = trophyData();
-    const unlocked = t.defs.filter(x => x.unlocked);
-    const pct = t.defs.length ? Math.round(unlocked.length / t.defs.length * 100) : 0;
-    const byTier = tier => unlocked.filter(x => x.tier === tier).length;
+    const owner = (g.owners || []).find(o => o.achievements?.total) || (g.owners || [])[0];
+    const ach = owner?.achievements?.total ? owner.achievements : g.achievements;
+    const pct = ach?.total ? Math.round(ach.unlocked / ach.total * 100) : 0;
     card.replaceChildren();
     const head = el('div', 'pc-head');
-    const left = el('div'); left.append(el('div', 'pc-label', 'Progreso'), el('div', 'pc-value', pct + '%'));
-    const right = el('div'); right.append(el('div', 'pc-label', 'Trofeos'),
-      el('div', 'pc-value', unlocked.length + '/' + t.defs.length));
+    const left = el('div'); left.append(el('div', 'pc-label', 'Progreso'),
+      el('div', 'pc-value', ach?.total ? pct + '%' : '—'));
+    const right = el('div'); right.append(el('div', 'pc-label', 'Logros'),
+      el('div', 'pc-value', ach?.total ? ach.unlocked + '/' + ach.total : '—'));
     head.append(left, right);
     const cups = el('div', 'pc-trophies');
-    [['gold', byTier('gold') + byTier('platinum')], ['silver', byTier('silver')], ['bronze', byTier('bronze')]]
-      .forEach(([tier, n]) => {
-        const span = el('span');
-        span.append(el('span', 'pc-cup ' + tier, '🏆'), el('span', '', String(n)));
-        cups.append(span);
-      });
+    const span = el('span');
+    span.append(el('span', 'pc-cup gold', '🏆'),
+      el('span', '', ach?.total
+        ? (STORE_NAME[owner?.store || g.store] || '') + ' · toca ··· para verlos'
+        : 'Toca ··· para ver sus logros'));
+    cups.append(span);
     card.append(head, cups);
   }
   function renderMediaProgress() {
@@ -853,7 +911,6 @@
     box.replaceChildren();
     if (!g) return;
     const t = trophyData();
-    const unlocked = t.defs.filter(x => x.unlocked).length;
     const last = g.lastPlayed
       ? new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' }).format(new Date(g.lastPlayed))
       : '';
@@ -861,8 +918,8 @@
       ['Actividad', g.launches ? 'Continuar jugando' : 'Empezar a jugar',
         g.launches ? `${g.launches} ${g.launches === 1 ? 'inicio' : 'inicios'}${last ? ' · última vez ' + last : ''}` : 'Tu próxima partida empieza aquí.',
         () => launchGame(g)],
-      ['Trofeos locales', `${unlocked} de ${t.defs.length} trofeos`,
-        t.points + ' puntos · Nivel ' + (1 + Math.floor(t.points / 100)), () => openProfile()],
+      ['Logros', t.total ? `${t.unlocked} de ${t.total} logros` : 'Logros de tus plataformas',
+        platformAchText(t), () => openGameDetail(g)],
       ['Biblioteca', t.installed + ' juegos instalados', 'Toda tu colección en un solo lugar.',
         () => { sel = LIB; zone = 'library'; render(); }],
       ['Tienda', 'Ofertas y gratis', 'Promociones de Steam, Epic Games y GOG.',
@@ -914,7 +971,7 @@
       button.classList.toggle('active', button.dataset.store === exploreFilter);
       button.classList.toggle('focused', exploreZone === 'filters' && i === exploreFilterIdx);
     });
-    $('#explore-back').classList.toggle('controller-focus', !inline && exploreZone === 'header' && exploreHeaderIdx === 0);
+    $('#explore-back').classList.toggle('controller-focus', exploreZone === 'header' && exploreHeaderIdx === 0);
     $('#explore-refresh').classList.toggle('controller-focus',
       exploreZone === 'filters' && exploreFilterIdx === EXPLORE_FILTERS.length);
     topActions.forEach((button, i) => {
@@ -992,7 +1049,14 @@
       renderExplorePreview();
     }
   }
+  // Al entrar a Novedades/Tienda el contenido arranca desde arriba:
+  // si el mouse dejó el scroll abajo, no queda trabado ahí.
+  function resetFeedScroll(id) {
+    const v = document.getElementById(id);
+    if (v) v.scrollTop = 0;
+  }
   function openExplore() {
+    resetFeedScroll('explore-viewport');
     exploreZone = 'filters';
     exploreHeaderIdx = 0;
     exploreFilterIdx = Math.max(0, EXPLORE_FILTERS.indexOf(exploreFilter));
@@ -1029,7 +1093,7 @@
       button.classList.toggle('focused', storeZone === 'filters' && i === storeFilterIdx);
     });
     $('#store-back').classList.toggle('controller-focus',
-      !inline && storeZone === 'header' && storeHeaderIdx === 0);
+      storeZone === 'header' && storeHeaderIdx === 0);
     $('#store-refresh').classList.toggle('controller-focus',
       storeZone === 'filters' && storeFilterIdx === STORE_FILTERS.length);
     topActions.forEach((button, i) => button.classList.toggle('controller-focus', inline
@@ -1115,6 +1179,7 @@
     }
   }
   function openStoreSection() {
+    resetFeedScroll('store-viewport');
     storeZone = 'filters';
     storeHeaderIdx = 0;
     storeFilterIdx = Math.max(0, STORE_FILTERS.indexOf(storeFilter));
@@ -1135,33 +1200,51 @@
       render();
     } else setTab('games');
   }
+
+  // Feed de Novedades/Tienda: la primera tarjeta es destacada a todo
+  // ancho y debajo van filas de 3. Bajar desde la destacada va a la
+  // primera de abajo; los laterales se mueven dentro de su fila real.
+  // Devuelve -1 si hay que salir hacia los filtros.
+  function feedMove(index, count, dx, dy) {
+    if (!count) return -1;
+    index = clamp(index, 0, count - 1);
+    if (index === 0) {
+      if (dy > 0) return Math.min(1, count - 1);
+      if (dy < 0) return -1;
+      return 0;
+    }
+    const j = index - 1, row = Math.floor(j / 3), col = j % 3;
+    if (dx) {
+      const next = 1 + row * 3 + clamp(col + dx, 0, 2);
+      return next < count ? next : index;
+    }
+    if (dy < 0) return row === 0 ? 0 : index - 3;
+    if (dy > 0) {
+      if (index + 3 < count) return index + 3;
+      const lastRow = Math.floor((count - 2) / 3);
+      return row < lastRow ? count - 1 : index;
+    }
+    return index;
+  }
   function moveStore(dx, dy) {
     const inline = tab === 'games' && sel === STORE;
     if (storeZone === 'header') {
-      if (inline) {
-        if (dy > 0) storeZone = 'filters';
-        else if (dy < 0) { zone = 'row'; render(); return; }
-      } else {
-        if (dx) storeHeaderIdx = clamp(storeHeaderIdx + dx, 0, topActions.length);
-        if (dy > 0) storeZone = 'filters';
-      }
+      if (dx < 0 && storeHeaderIdx === 0) { closeStoreSection(); return; }
+      if (dx) storeHeaderIdx = clamp(storeHeaderIdx + dx, 0, topActions.length);
+      if (dy > 0) storeZone = 'filters';
+      else if (dy < 0 && inline) { zone = 'row'; render(); return; }
     } else if (storeZone === 'filters') {
       if (dx < 0 && storeFilterIdx === 0) storeFilterIdx = STORE_FILTERS.length;
       else if (dx > 0 && storeFilterIdx === STORE_FILTERS.length) storeFilterIdx = 0;
       else if (dx) storeFilterIdx = clamp(storeFilterIdx + dx, 0, STORE_FILTERS.length);
-      if (dy < 0) storeZone = 'header';
+      if (dy < 0) { storeZone = 'header'; storeHeaderIdx = 0; }
       if (dy > 0 && visibleStoreDeals().length) { storeZone = 'feed'; storeIndex = 0; }
       const nextFilter = STORE_FILTERS[storeFilterIdx];
-      if (nextFilter && storeFilter !== nextFilter) { storeFilter = nextFilter; storeIndex = 0; }
+      if (nextFilter && storeFilter !== nextFilter) { storeFilter = nextFilter; storeIndex = 0; resetFeedScroll('store-viewport'); }
     } else {
-      const count = visibleStoreDeals().length;
-      const rowStart = Math.floor(storeIndex / 3) * 3;
-      if (dx < 0) storeIndex = Math.max(rowStart, storeIndex - 1);
-      else if (dx > 0) storeIndex = Math.min(Math.min(rowStart + 2, count - 1), storeIndex + 1);
-      if (dy < 0) {
-        if (storeIndex < 3) storeZone = 'filters';
-        else storeIndex = Math.max(0, storeIndex - 3);
-      } else if (dy > 0) storeIndex = Math.min(count - 1, storeIndex + 3);
+      const next = feedMove(storeIndex, visibleStoreDeals().length, dx, dy);
+      if (next < 0) storeZone = 'filters';
+      else storeIndex = next;
     }
     renderStore();
   }
@@ -1180,6 +1263,7 @@
     renderStore();
   }
   storeFilterButtons.forEach(button => button.addEventListener('click', () => {
+    resetFeedScroll('store-viewport');
     storeFilter = button.dataset.kind;
     storeFilterIdx = STORE_FILTERS.indexOf(storeFilter);
     storeIndex = 0;
@@ -1191,30 +1275,22 @@
   function moveExplore(dx, dy) {
     const inline = tab === 'games' && sel === EXPLORE;
     if (exploreZone === 'header') {
-      if (inline) {
-        if (dy > 0) exploreZone = 'filters';
-        else if (dy < 0) { zone = 'row'; render(); return; }
-      } else {
-        if (dx) exploreHeaderIdx = clamp(exploreHeaderIdx + dx, 0, topActions.length);
-        if (dy > 0) exploreZone = 'filters';
-      }
+      if (dx < 0 && exploreHeaderIdx === 0) { closeExplore(); return; }
+      if (dx) exploreHeaderIdx = clamp(exploreHeaderIdx + dx, 0, topActions.length);
+      if (dy > 0) exploreZone = 'filters';
+      else if (dy < 0 && inline) { zone = 'row'; render(); return; }
     } else if (exploreZone === 'filters') {
       if (dx < 0 && exploreFilterIdx === 0) exploreFilterIdx = EXPLORE_FILTERS.length;
       else if (dx > 0 && exploreFilterIdx === EXPLORE_FILTERS.length) exploreFilterIdx = 0;
       else if (dx) exploreFilterIdx = clamp(exploreFilterIdx + dx, 0, EXPLORE_FILTERS.length);
-      if (dy < 0) exploreZone = 'header';
+      if (dy < 0) { exploreZone = 'header'; exploreHeaderIdx = 0; }
       if (dy > 0 && visibleExploreItems().length) { exploreZone = 'feed'; exploreIndex = 0; }
       const nextFilter = EXPLORE_FILTERS[exploreFilterIdx];
-      if (nextFilter && exploreFilter !== nextFilter) { exploreFilter = nextFilter; exploreIndex = 0; }
+      if (nextFilter && exploreFilter !== nextFilter) { exploreFilter = nextFilter; exploreIndex = 0; resetFeedScroll('explore-viewport'); }
     } else {
-      const count = visibleExploreItems().length;
-      const rowStart = Math.floor(exploreIndex / 3) * 3;
-      if (dx < 0) exploreIndex = Math.max(rowStart, exploreIndex - 1);
-      else if (dx > 0) exploreIndex = Math.min(Math.min(rowStart + 2, count - 1), exploreIndex + 1);
-      if (dy < 0) {
-        if (exploreIndex < 3) exploreZone = 'filters';
-        else exploreIndex = Math.max(0, exploreIndex - 3);
-      } else if (dy > 0) exploreIndex = Math.min(count - 1, exploreIndex + 3);
+      const next = feedMove(exploreIndex, visibleExploreItems().length, dx, dy);
+      if (next < 0) exploreZone = 'filters';
+      else exploreIndex = next;
     }
     if (tab === 'games') render();
     else renderExplore();
@@ -1235,6 +1311,7 @@
     renderExplore();
   }
   exploreFilterButtons.forEach(button => button.addEventListener('click', () => {
+    resetFeedScroll('explore-viewport');
     exploreFilter = button.dataset.store;
     exploreFilterIdx = EXPLORE_FILTERS.indexOf(exploreFilter);
     exploreIndex = 0;
@@ -1396,14 +1473,13 @@
     const inline = tab === 'games' && zone === 'library';
     const n = list.length;
     if (lzone === 'header') {
+      if (dx < 0 && libHeaderIdx === 0) { closeLibrary(); return; }
       if (dx) libHeaderIdx = clamp(libHeaderIdx + dx, 0, topActions.length);
       if (dy > 0) lzone = 'tabs';
+      else if (dy < 0 && inline) zone = 'row';
     } else if (lzone === 'tabs') {
       if (dx) setStab(STABS[clamp(STABS.indexOf(stab) + dx, 0, STABS.length - 1)]);
-      if (dy < 0) {
-        if (inline) zone = 'row';
-        else lzone = 'header';
-      }
+      if (dy < 0) { lzone = 'header'; libHeaderIdx = 0; }
       if (dy > 0) lzone = 'toolbar';
     } else if (lzone === 'toolbar') {
       if (dx) libToolIdx = clamp(libToolIdx + dx, 0, 3);
@@ -1482,27 +1558,37 @@
   let confirmAction = null;
   let confirmReturn = null;
 
-  const TROPHY_POINTS = { bronze: 10, silver: 25, gold: 50, platinum: 100 };
+  // Trofeos = logros reales de las plataformas enlazadas (Steam, Epic,
+  // GOG y Xbox), por juego. Nada de trofeos locales inventados.
   function trophyData() {
     const playedGames = all.filter(g => !g.demo && (g.launches || 0) > 0);
     const totalLaunches = playedGames.reduce((n, g) => n + (g.launches || 0), 0);
-    const mostLaunched = playedGames.reduce((n, g) => Math.max(n, g.launches || 0), 0);
     const installed = all.filter(g => !g.demo && isInstalled(g)).length;
-    const manual = all.filter(g => g.manual).length;
-    const defs = [
-      ['Primer inicio', 'Inicia un juego desde el launcher.', 'bronze', totalLaunches, 1],
-      ['En marcha', 'Inicia juegos 10 veces desde el launcher.', 'silver', totalLaunches, 10],
-      ['Veterano', 'Inicia juegos 50 veces desde el launcher.', 'gold', totalLaunches, 50],
-      ['Explorador', 'Juega 5 juegos distintos.', 'bronze', playedGames.length, 5],
-      ['Fiel', 'Inicia el mismo juego 10 veces.', 'silver', mostLaunched, 10],
-      ['Coleccionista', 'Ten 10 juegos instalados en tu biblioteca.', 'bronze', installed, 10],
-      ['A tu manera', 'Agrega un juego de PC desde la interfaz.', 'bronze', manual, 1],
-      ['Perfil listo', 'Personaliza tu nombre o tu avatar.', 'bronze', profile.customized ? 1 : 0, 1]
-    ].map(([title, desc, tier, value, goal]) => ({ title, desc, tier, value, goal, unlocked: value >= goal }));
-    const points = defs.filter(t => t.unlocked).reduce((n, t) => n + TROPHY_POINTS[t.tier], 0);
-    if (defs.every(t => t.unlocked)) defs.push({ title: 'Platino local', desc: 'Consigue todos los trofeos locales.', tier: 'platinum', value: 1, goal: 1, unlocked: true });
-    const totalPoints = points + (defs.some(t => t.tier === 'platinum') ? TROPHY_POINTS.platinum : 0);
-    return { defs, points: totalPoints, totalLaunches, playedGames, installed };
+    const seen = new Set();
+    const games = [];
+    const byPlatform = {};
+    for (const g of all) {
+      if (g.demo) continue;
+      for (const owner of g.owners || []) {
+        const ach = owner.achievements;
+        if (!ach?.total) continue;
+        const key = owner.accountKey + ':' + owner.externalId;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        games.push({ game: g, owner, store: owner.store, unlocked: ach.unlocked || 0, total: ach.total });
+        const bp = byPlatform[owner.store] = byPlatform[owner.store] || { unlocked: 0, total: 0, games: 0 };
+        bp.unlocked += ach.unlocked || 0; bp.total += ach.total; bp.games++;
+      }
+    }
+    games.sort((a, b) => (b.total ? b.unlocked / b.total : 0) - (a.total ? a.unlocked / a.total : 0));
+    const unlocked = games.reduce((n, g) => n + g.unlocked, 0);
+    const total = games.reduce((n, g) => n + g.total, 0);
+    return { games, byPlatform, unlocked, total, points: unlocked, totalLaunches, playedGames, installed };
+  }
+  function platformAchText(t) {
+    const parts = Object.entries(t.byPlatform)
+      .map(([store, v]) => (STORE_NAME[store] || store) + ' ' + v.unlocked + '/' + v.total);
+    return parts.length ? parts.join(' · ') : 'Conecta tus cuentas en Ajustes → Usuarios y cuentas';
   }
   let profileTab = 'resumen';
   const AVATAR_CHOICES = [
@@ -1513,18 +1599,16 @@
   ];
   function renderProfile() {
     const t = trophyData();
-    $('#profile-name').value = profile.name;
-    const level = 1 + Math.floor(t.points / 100);
+    $('#profile-name').textContent = profile.name;
+    const level = 1 + Math.floor(t.unlocked / 25);
     $('#profile-level-label').textContent = 'Nivel ' + level;
-    $('#profile-level-fill').style.width = (t.points % 100) + '%';
-    $('#profile-points').textContent = t.points + ' puntos de trofeos';
+    $('#profile-level-fill').style.width = ((t.unlocked % 25) / 25 * 100) + '%';
+    $('#profile-points').textContent = t.total
+      ? t.unlocked + ' de ' + t.total + ' logros' : 'Sin logros todavía';
     document.querySelectorAll('.profile-tab').forEach(b =>
       b.classList.toggle('active', b.dataset.ptab === profileTab));
     document.querySelectorAll('.profile-pane').forEach(pane =>
       pane.hidden = pane.dataset.ppane !== profileTab);
-    // Resumen: tarjetas como el video (trofeos, nivel, juegos, colección)
-    const unlocked = t.defs.filter(x => x.unlocked);
-    const byTier = tier => unlocked.filter(x => x.tier === tier).length;
     const stats = $('#profile-stats');
     stats.replaceChildren();
     const card = (kicker, big, sub) => {
@@ -1533,70 +1617,58 @@
       return c;
     };
     stats.append(
-      card('Trofeos', String(unlocked.length),
-        '🏆 ' + (byTier('gold') + byTier('platinum')) + ' · 🏆 ' + byTier('silver') + ' · 🏆 ' + byTier('bronze')),
-      card('Nivel', String(level), t.points + ' puntos · ' + (100 - (t.points % 100)) + ' para el siguiente'),
+      card('Trofeos', String(t.unlocked), platformAchText(t)),
+      card('Nivel', String(level), t.unlocked + ' logros · ' + (25 - (t.unlocked % 25)) + ' para el siguiente'),
       card('Juegos', String(t.installed), 'instalados y listos para jugar'),
       card('Colección', String(all.filter(g => !g.demo).length), t.totalLaunches + ' inicios registrados'));
-    // Selector de avatar en círculos, como el video
-    const picker = $('#avatar-picker');
-    picker.replaceChildren();
-    AVATAR_CHOICES.forEach(([id, a, b, shape]) => {
-      const btn = el('button', 'avatar-choice' + (profile.avatarPreset === id ? ' sel' : ''), shape);
-      btn.style.background = `linear-gradient(145deg, ${a}, ${b})`;
-      btn.setAttribute('aria-label', 'Avatar ' + id);
-      btn.addEventListener('click', async () => {
-        const r = await window.api.saveProfile({ name: $('#profile-name').value || profile.name, avatarPreset: id });
-        if (!r.ok) return toast(r.error);
-        profile = { ...profile, ...r.profile };
-        if (profile.avatar) { $('#profile-avatar-img').src = profile.avatar; $('#profile-avatar-big').src = profile.avatar; }
-        renderProfile();
-        refreshProfileFocus();
-        toast('Avatar actualizado.');
-      });
-      picker.append(btn);
-    });
-    // Trofeos: resumen, tarjetas en fila y lista con progreso, como el video
-    const pct = t.defs.length ? Math.round(unlocked.length / t.defs.length * 100) : 0;
+    // Trofeos: logros reales por plataforma y por juego.
+    const pct = t.total ? Math.round(t.unlocked / t.total * 100) : 0;
     const summary = $('#trophy-summary');
     summary.replaceChildren();
     const sLeft = el('div'); sLeft.append(el('div', 'pc-label', 'Progreso'), el('div', 'pc-value', pct + '%'));
-    const sRight = el('div'); sRight.append(el('div', 'pc-label', 'Trofeos ganados'),
-      el('div', 'pc-value', unlocked.length + '/' + t.defs.length));
+    const sRight = el('div'); sRight.append(el('div', 'pc-label', 'Logros ganados'),
+      el('div', 'pc-value', t.unlocked + '/' + t.total));
     const sCups = el('div', 'pc-trophies');
-    [['gold', byTier('gold') + byTier('platinum')], ['silver', byTier('silver')], ['bronze', byTier('bronze')]]
-      .forEach(([tier, n]) => {
-        const span = el('span');
-        span.append(el('span', 'pc-cup ' + tier, '🏆'), el('span', '', String(n)));
-        sCups.append(span);
-      });
+    Object.entries(t.byPlatform).forEach(([store, v]) => {
+      const span = el('span');
+      span.append(el('span', 'pc-cup gold', '🏆'),
+        el('span', '', (STORE_NAME[store] || store) + ' ' + v.unlocked + '/' + v.total));
+      sCups.append(span);
+    });
     summary.append(sLeft, sRight, sCups);
     const cards = $('#trophy-cards');
     cards.replaceChildren();
-    t.defs.forEach(trophy => {
-      const c = el('div', 'trophy-card ' + trophy.tier + (trophy.unlocked ? '' : ' locked'));
+    t.games.slice(0, 12).forEach(entry => {
+      const c = el('button', 'trophy-card' + (entry.unlocked === entry.total ? ' gold' : ''));
       c.append(el('span', 'trophy-card-icon', '🏆'),
-        el('div', 'trophy-card-name', trophy.title),
-        el('div', 'trophy-card-meta', trophy.unlocked ? 'Conseguido' : Math.min(trophy.value, trophy.goal) + ' / ' + trophy.goal));
+        el('div', 'trophy-card-name', entry.game.title),
+        el('div', 'trophy-card-meta',
+          (STORE_NAME[entry.store] || entry.store) + ' · ' + entry.unlocked + '/' + entry.total));
+      c.addEventListener('click', () => openGameDetail(entry.game, entry.owner));
       cards.append(c);
     });
     const grid = $('#trophy-grid');
     grid.replaceChildren();
-    t.defs.forEach(trophy => {
-      const row = el('div', 'trophy-row ' + trophy.tier + (trophy.unlocked ? '' : ' locked'));
+    if (!t.games.length)
+      grid.append(el('p', 'profile-empty',
+        'Todavía no hay logros para mostrar. Conecta y sincroniza tus cuentas en Ajustes → Usuarios y cuentas, o abre un juego con ··· para traer sus logros.'));
+    t.games.forEach(entry => {
+      const row = el('button', 'trophy-row');
       row.append(el('span', 'trophy-icon', '🏆'));
       const body = el('div', 'trophy-row-body');
-      body.append(el('h3', '', trophy.title), el('p', '', trophy.desc));
+      body.append(el('h3', '', entry.game.title),
+        el('p', '', (STORE_NAME[entry.store] || entry.store) +
+          (entry.owner.accountName ? ' · ' + entry.owner.accountName : '')));
       const bar = el('div', 'trophy-bar');
       const fill = el('div', 'trophy-bar-fill');
-      fill.style.width = Math.min(100, Math.round(trophy.value / trophy.goal * 100)) + '%';
+      fill.style.width = Math.round(entry.unlocked / entry.total * 100) + '%';
       bar.append(fill);
       body.append(bar);
-      row.append(body, el('span', 'trophy-row-count',
-        trophy.unlocked ? 'Conseguido' : Math.min(trophy.value, trophy.goal) + ' / ' + trophy.goal));
+      row.append(body, el('span', 'trophy-row-count', entry.unlocked + ' / ' + entry.total));
+      row.addEventListener('click', () => openGameDetail(entry.game, entry.owner));
       grid.append(row);
     });
-    // Juegos: filas de jugados recientemente, como el video
+    // Juegos: filas de jugados recientemente; tocar abre su ventana.
     const recent = $('#profile-recent');
     recent.replaceChildren();
     const recentGames = t.playedGames.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 8);
@@ -1609,14 +1681,14 @@
           ((g.launches || 0) === 1 ? ' inicio' : ' inicios') +
           (g.lastPlayed ? ' · ' + new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' }).format(new Date(g.lastPlayed)) : '')));
       row.append(makeCover(g), text, el('span', 'a-go', '›'));
-      row.addEventListener('click', () => { closeOverlay(); launchGame(g); });
+      row.addEventListener('click', () => openGameDetail(g));
       recent.append(row);
     });
   }
   function refreshProfileFocus() {
     if (overlay !== 'profile') return;
     const pane = document.querySelector(`.profile-pane[data-ppane="${profileTab}"]`);
-    overlayFocus = [$('#profile-avatar-btn'), $('#profile-name'), $('#profile-save'), $('#profile-close'),
+    overlayFocus = [$('#profile-close'),
       ...document.querySelectorAll('.profile-tab'),
       $('#profile-switch-user'), $('#profile-create-user'), $('#profile-logout'),
       ...(pane ? pane.querySelectorAll('button') : [])].filter(Boolean);
@@ -1683,7 +1755,11 @@
     oskTarget = null;
     overlay = oskReturn;
     oskReturn = null;
-    if (overlay === 'search') renderSearchResults(true);
+    if (overlay === 'search') {
+      renderSearchResults(true);
+      overlayIdx = done ? Math.min(1, overlayFocus.length - 1) : 0;
+      paintOverlayFocus();
+    }
     else if (overlay === 'profile') refreshProfileFocus();
     else if (overlay) {
       const visible = document.querySelector('#' + overlay + ':not([hidden])');
@@ -1733,8 +1809,27 @@
     if (!localMediaItems.length) grid.append(el('p', 'search-empty', result?.error || 'Esta carpeta está vacía.'));
     localMediaItems.forEach((item, i) => {
       const b = el('button', 'local-media-item');
-      if (item.kind === 'image') { const img = el('img'); img.src = item.url; img.alt = ''; img.loading = 'lazy'; b.append(img); }
-      else b.append(el('span', 'local-media-glyph', item.kind === 'video' ? '▶' : item.kind === 'audio' ? '♫' : '▦'));
+      if (item.kind === 'image') {
+        const img = el('img'); img.src = item.url; img.alt = ''; img.loading = 'lazy'; b.append(img);
+      } else if (item.kind === 'video') {
+        // Portada real del video: un fotograma, sin reproducirlo.
+        const v = el('video');
+        v.src = item.url + '#t=1'; v.muted = true; v.preload = 'metadata';
+        v.playsInline = true; v.tabIndex = -1;
+        b.append(v, el('span', 'local-media-play', '▶'));
+      } else {
+        // Música/archivos: portada de color propio por nombre, como álbum.
+        let hash = 0;
+        for (const ch of item.name) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
+        const cover = el('span', 'local-media-cover');
+        cover.style.background =
+          `linear-gradient(145deg, hsl(${hash} 72% 46%), hsl(${(hash + 55) % 360} 78% 22%))`;
+        cover.append(el('span', 'local-media-glyph', item.kind === 'audio' ? '♫' : '▦'));
+        b.append(cover);
+      }
+      b.append(el('span', 'local-media-meta',
+        item.kind === 'video' ? 'Video' : item.kind === 'audio' ? 'Audio' :
+        item.kind === 'image' ? 'Foto' : 'Archivo'));
       b.append(el('span', 'local-media-name', item.name));
       b.addEventListener('mouseenter', () => { overlayIdx = i; paintOverlayFocus(); previewLocalMedia(item); });
       b.addEventListener('click', async () => {
@@ -1766,6 +1861,20 @@
   }
   function moveOverlay(dx, dy) {
     if (overlay === 'settings') { moveSettings(dx, dy); return; }
+    if (overlay === 'search') { moveSearch(dx, dy); return; }
+    if (overlay === 'game-detail' && (dx < 0 || dy < 0) &&
+        (overlayFocus[overlayIdx]?.id === 'gd-play' ||
+         overlayFocus[overlayIdx]?.classList.contains('gd-owner'))) {
+      overlayIdx = 0; paintOverlayFocus(); playScrollSound(); return;
+    }
+    // Con el icono de regresar seleccionado, stick/cruceta a la
+    // izquierda vuelve a la ventana anterior.
+    const focusedNode = overlayFocus[overlayIdx];
+    if (dx < 0 && focusedNode?.classList.contains('back')) {
+      playSystemSound('back');
+      focusedNode.click();
+      return;
+    }
     if (!overlayFocus.length) return;
     const before = overlayIdx;
     overlayIdx = spatialIndex(overlayFocus, overlayIdx, dx, dy);
@@ -1777,6 +1886,7 @@
   }
   function activateOverlay() {
     if (overlay === 'settings') {
+      if (settingsZone === 'back') { playSystemSound('back'); closeOverlay(); return; }
       if (settingsZone === 'cats') { settingsZone = 'rows'; settingsRow = 0; settingsAction = 0; paintSettings(); return; }
       const rowEl = document.querySelectorAll('#settings-rows .settings-row')[settingsRow];
       const iconBtn = rowEl?.querySelector('.icon-btn.focused') || rowEl?.querySelector('.icon-btn');
@@ -1809,10 +1919,14 @@
     $('#tv-guide').hidden = true;
     $('#control-center').hidden = true;
     $('#local-media').hidden = true;
+    $('#game-detail').hidden = true;
+    $('#edit-profile').hidden = true;
     $('#osk').hidden = true;
     document.querySelectorAll('#local-media-preview video, #local-media-preview audio')
       .forEach(m => { m.pause(); m.removeAttribute('src'); });
     ccPanel = null;
+    oskTarget = null;
+    oskReturn = null;
     overlay = null;
     overlayFocus = [];
     if (document.activeElement) document.activeElement.blur();
@@ -1829,21 +1943,48 @@
   }
   addEventListener('launcher:open-profile', () => openProfile());
   $('#profile-close').addEventListener('click', () => { playSystemSound('back'); closeOverlay(); });
-  $('#profile-save').addEventListener('click', async () => {
-    const r = await window.api.saveProfile({ name: $('#profile-name').value });
-    if (!r.ok) return toast(r.error);
-    profile = { ...profile, ...r.profile };
-    renderProfile();
-    refreshProfileFocus();
-    toast('Perfil guardado.');
+  // Editar perfil solo desde Configuración (Ajustes → Launcher).
+  let epPreset = null;
+  function openEditProfile() {
+    epPreset = profile.avatarPreset || null;
+    $('#ep-name').value = profile.name;
+    const picker = $('#avatar-picker');
+    picker.replaceChildren();
+    AVATAR_CHOICES.forEach(([id, a, b, shape]) => {
+      const btn = el('button', 'avatar-choice' + (epPreset === id ? ' sel' : ''), shape);
+      btn.style.background = `linear-gradient(145deg, ${a}, ${b})`;
+      btn.setAttribute('aria-label', 'Avatar ' + id);
+      btn.addEventListener('click', () => {
+        epPreset = id;
+        picker.querySelectorAll('.avatar-choice').forEach(x => x.classList.toggle('sel', x === btn));
+      });
+      picker.append(btn);
+    });
+    $('#settings').hidden = true;
+    $('#edit-profile').hidden = false;
+    setOverlay('edit-profile', [$('#ep-back'), $('#ep-name'),
+      ...picker.querySelectorAll('.avatar-choice'), $('#ep-photo'), $('#ep-save')]);
+  }
+  $('#ep-back').addEventListener('click', () => {
+    playSystemSound('back');
+    $('#edit-profile').hidden = true;
+    openSettings('launcher');
   });
-  $('#profile-avatar-btn').addEventListener('click', async () => {
+  $('#ep-photo').addEventListener('click', async () => {
     const r = await window.api.pickAvatar();
     if (!r.ok) { if (!r.canceled) toast('No se pudo cambiar el avatar.'); return; }
     profile = { ...profile, ...r.profile };
     if (profile.avatar) { $('#profile-avatar-img').src = profile.avatar; $('#profile-avatar-big').src = profile.avatar; }
-    renderProfile();
     toast('Avatar actualizado.');
+  });
+  $('#ep-save').addEventListener('click', async () => {
+    const r = await window.api.saveProfile({ name: $('#ep-name').value || profile.name, avatarPreset: epPreset });
+    if (!r.ok) return toast(r.error);
+    profile = { ...profile, ...r.profile };
+    if (profile.avatar) { $('#profile-avatar-img').src = profile.avatar; $('#profile-avatar-big').src = profile.avatar; }
+    $('#edit-profile').hidden = true;
+    toast('Perfil guardado.');
+    openSettings('launcher');
   });
 
   function showUserSelector() {
@@ -1958,6 +2099,100 @@
   });
 
 
+
+  // ---------- Ventana del juego: logros reales por plataforma ----------
+  let gdGame = null, gdOwner = null, gdReturn = null;
+  async function openGameDetail(g, owner) {
+    if (!g) return;
+    stopMediaTrailer();
+    gdGame = g;
+    if (overlay !== 'game-detail') gdReturn = overlay;
+    const owners = g.owners || [];
+    gdOwner = owner || owners.find(o => o.achievements?.total) || owners[0] || null;
+    $('#gd-bg').style.background = g.hero ? `url("${g.hero}") center/cover no-repeat` : coverBg(g);
+    const cover = $('#gd-cover');
+    cover.src = g.cover || '';
+    cover.hidden = !g.cover;
+    $('#gd-title').textContent = g.title;
+    $('#gd-meta').textContent = [
+      STORE_NAME[gdOwner?.store || g.store] || 'Local',
+      gdOwner?.accountName ? 'cuenta ' + gdOwner.accountName : '',
+      isInstalled(g) ? 'Instalado' : 'No instalado',
+      g.playtimeMinutes ? Math.round(g.playtimeMinutes / 60) + ' h jugadas' : ''
+    ].filter(Boolean).join(' · ');
+    const ownersBox = $('#gd-owners');
+    ownersBox.replaceChildren();
+    owners.forEach(o => {
+      const b = el('button', 'gd-owner' + (o === gdOwner ? ' active' : ''),
+        (STORE_NAME[o.store] || o.store) + (o.accountName ? ' · ' + o.accountName : ''));
+      b.addEventListener('click', () => openGameDetail(g, o));
+      ownersBox.append(b);
+    });
+    $('#profile').hidden = true;
+    $('#search').hidden = true;
+    $('#game-detail').hidden = false;
+    overlay = 'game-detail';
+    const list = $('#gd-achievements');
+    list.replaceChildren();
+    const status = $('#gd-ach-status');
+    const paintFocus = () => {
+      overlayFocus = [$('#gd-back'), $('#gd-play'),
+        ...ownersBox.querySelectorAll('.gd-owner'),
+        ...list.querySelectorAll('.gd-ach')];
+      overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
+      paintOverlayFocus();
+    };
+    overlayIdx = 1;
+    if (!gdOwner) {
+      status.textContent = 'Este juego no está enlazado a ninguna plataforma, así que no tiene logros para mostrar.';
+      paintFocus();
+      return;
+    }
+    const myOwner = gdOwner;
+    status.textContent = 'Trayendo tus logros de ' + (STORE_NAME[gdOwner.store] || gdOwner.store) + '…';
+    paintFocus();
+    const r = await window.api.gameAchievements(gdOwner.store, gdOwner.externalId, gdOwner.accountKey,
+      { namespace: gdOwner.namespace, catalogItemId: gdOwner.catalogItemId })
+      .catch(err => ({ ok: false, error: err.message }));
+    if (overlay !== 'game-detail' || gdGame !== g || gdOwner !== myOwner) return;
+    if (!r.ok) { status.textContent = r.error; paintFocus(); return; }
+    gdOwner.achievements = r.summary;
+    if (!r.achievements.length) {
+      status.textContent = 'Este juego no tiene logros en ' + (STORE_NAME[gdOwner.store] || gdOwner.store) + '.';
+      paintFocus();
+      return;
+    }
+    status.textContent = r.summary.unlocked + ' de ' + r.summary.total + ' logros conseguidos' +
+      (r.summary.unlocked === r.summary.total ? ' · ¡Completado!' : '');
+    r.achievements.forEach(a => {
+      const row = el('button', 'gd-ach' + (a.unlocked ? '' : ' locked'));
+      if (a.icon) { const img = el('img'); img.src = a.icon; img.alt = ''; img.loading = 'lazy'; row.append(img); }
+      else row.append(el('span', 'ach-glyph', '🏆'));
+      const body = el('span');
+      body.append(el('div', 'gd-ach-name', a.name),
+        el('div', 'gd-ach-desc', a.desc || ''));
+      row.append(body, el('span', 'gd-ach-meta',
+        a.unlocked
+          ? (a.unlockedAt ? new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(a.unlockedAt)) : 'Conseguido')
+          : 'Bloqueado'));
+      list.append(row);
+    });
+    paintFocus();
+  }
+  $('#gd-back').addEventListener('click', () => {
+    playSystemSound('back');
+    $('#game-detail').hidden = true;
+    if (gdReturn === 'profile') { openProfile('trofeos'); return; }
+    if (gdReturn === 'search') { $('#search').hidden = false; overlay = 'search'; renderSearchResults(true); return; }
+    overlay = null; overlayFocus = [];
+    render(true);
+  });
+  $('#gd-play').addEventListener('click', () => {
+    $('#game-detail').hidden = true;
+    overlay = null; overlayFocus = [];
+    launchGame(gdGame, gdOwner?.accountKey);
+  });
+
   // ---------- Buscar y ajustes ----------
   function renderSearchResults(keepFocus = false) {
     const raw = $('#search-input').value;
@@ -1991,12 +2226,7 @@
       [...new Set([g.store, ...(g.owners || []).map(o => o.store)])]
         .map(x => STORE_NAME[x] || x).join(' · ') + ' · ' + (isInstalled(g) ? 'Instalado' : 'No instalado'),
       g.hero ? `url("${g.hero}") center/cover, linear-gradient(145deg, ${g.colors[0]}, ${g.colors[1]})` : coverBg(g), null,
-      () => {
-        closeOverlay();
-        const i = games.indexOf(g);
-        if (i >= 0) { setTab('games'); sel = i + GAME_OFFSET; zone = 'row'; render(true); }
-        else launchGame(g);
-      }));
+      () => openGameDetail(g)));
     foundApps.forEach(app => addCard(app.name, app.folder ? 'Media local' : 'App de media',
       `linear-gradient(145deg, ${app.colors[0]}, ${app.colors[1]})`, mediaImage(app, 'search-media-image'),
       () => { closeOverlay(); setTab('media'); mediaIdx = MEDIA_APPS.indexOf(app); zone = 'media-row'; renderMedia(); }));
@@ -2010,22 +2240,62 @@
       () => { closeOverlay(); openDetail(item, storeDeals); }));
     foundSettings.forEach(cat => addCard(cat.name, 'Ajustes', 'linear-gradient(145deg,#33415e,#101827)', null,
       () => { closeOverlay(); openSettings(cat.id); }));
-    overlay = 'search';
-    overlayFocus = [$('#search-input'), ...box.querySelectorAll('.search-card-item'), $('#search-close')];
-    if (!keepFocus) overlayIdx = 0;
-    overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
+    // Si el teclado en pantalla está abierto, filtrar no debe robarle
+    // el estado: la ventana flotante se quedaba visible pero sin foco.
+    if (overlay !== 'osk') {
+      overlay = 'search';
+      overlayFocus = [$('#search-input'), ...box.querySelectorAll('.search-card-item'), $('#search-close')];
+      if (!keepFocus) overlayIdx = 0;
+      overlayIdx = clamp(overlayIdx, 0, overlayFocus.length - 1);
+      paintOverlayFocus();
+    }
+  }
+  // Buscar: barra seleccionable con mando (A abre el teclado virtual),
+  // tarjetas en cuadrícula de 4 y regresar a la izquierda de la barra.
+  // Con el regresar seleccionado, izquierda vuelve a la ventana anterior.
+  function moveSearch(dx, dy) {
+    const cards = overlayFocus.length - 2; // sin barra ni regresar
+    const closeIdx = overlayFocus.length - 1;
+    const before = overlayIdx;
+    if (overlayIdx === closeIdx) {
+      if (dx < 0) { playSystemSound('back'); closeOverlay(); return; }
+      if (dx > 0) overlayIdx = 0;
+      else if (dy > 0 && cards > 0) overlayIdx = 1;
+    } else if (overlayIdx === 0) {
+      if (dx < 0) overlayIdx = closeIdx;
+      else if ((dx > 0 || dy > 0) && cards > 0) overlayIdx = 1;
+    } else {
+      const j = overlayIdx - 1, row = Math.floor(j / 4), col = j % 4;
+      if (dx) {
+        const next = row * 4 + clamp(col + dx, 0, 3);
+        if (next < cards) overlayIdx = next + 1;
+      } else if (dy < 0) {
+        overlayIdx = row === 0 ? 0 : overlayIdx - 4;
+      } else if (dy > 0) {
+        if (j + 4 < cards) overlayIdx = overlayIdx + 4;
+        else if (row < Math.floor((cards - 1) / 4)) overlayIdx = cards;
+      }
+    }
     paintOverlayFocus();
+    if (overlayIdx !== before) playScrollSound();
   }
   function openSearch() {
+    // Y y el icono de lupa abren la sección Buscar a pantalla completa,
+    // no una ventana flotante. El teclado en pantalla solo aparece al
+    // aceptar sobre la barra de búsqueda con el mando.
+    if (overlay === 'search' || overlay === 'osk') return;
     stopMediaTrailer();
     $('#search').hidden = false;
     $('#search-input').value = '';
     renderSearchResults();
-    if (document.body.classList.contains('controller-active'))
-      openKeyboard($('#search-input'), 'Buscar juegos, apps y más');
-    else $('#search-input').focus();
-    if (!exploreLoaded) loadExplore().then(() => { if (overlay === 'search') renderSearchResults(true); });
-    if (!storeLoaded) loadStoreDeals().then(() => { if (overlay === 'search') renderSearchResults(true); });
+    if (!document.body.classList.contains('controller-active'))
+      $('#search-input').focus();
+    const refresh = () => {
+      if (overlay === 'search' || (overlay === 'osk' && oskReturn === 'search'))
+        renderSearchResults(true);
+    };
+    if (!exploreLoaded) loadExplore().then(refresh);
+    if (!storeLoaded) loadStoreDeals().then(refresh);
   }
   $('#search-input').addEventListener('input', () => renderSearchResults(true));
   $('#search-input').addEventListener('click', () => {
@@ -2279,7 +2549,7 @@
           saved ? 'Cambiar' : 'Pegar', () => openCredentials(a)));
       }
     }
-    rows.push(row('Tu biblioteca local', 'Portadas, trofeos locales y juegos agregados a mano siguen igual, conectes o no tus cuentas.', '⌂', null));
+    rows.push(row('Tu biblioteca local', 'Portadas y juegos agregados a mano siguen igual, conectes o no tus cuentas.', '⌂', null));
     rows.push(...deleteRows);
     return rows;
   }
@@ -2379,7 +2649,8 @@
         row('Salir al escritorio', 'Cierra el launcher y queda tu escritorio.', '›', () => confirmSystem('¿Salir al escritorio?', 'Se cierra el launcher. Tus juegos no se desinstalan.', 'Salir', 'exit-desktop'))
       ];
       default: return [
-        row('Perfil y trofeos', 'Tu nombre, avatar, nivel y trofeos locales.', '›', () => { closeOverlay(); openProfile(); }),
+        row('Editar perfil', 'Tu nombre y tu avatar. Solo se edita desde aquí, en Configuración.', '›', () => openEditProfile()),
+        row('Perfil y trofeos', 'Tu nivel y los logros reales de tus plataformas enlazadas.', '›', () => { closeOverlay(); openProfile(); }),
         row('Agregar juego de PC', 'Suma un juego que no detectó ninguna tienda.', '›', () => { closeOverlay(); openGameForm(); }),
         row('Buscar juegos de nuevo', 'Vuelve a escanear Steam, Epic y GOG.', '›', () => { closeOverlay(); rescan(); }),
         row('Cerrar sesión', 'Vuelve al selector de usuario sin cerrar el launcher.', '›', () => showUserSelector()),
@@ -2418,6 +2689,7 @@
       b.addEventListener('click', () => { settingsCat = i; settingsRow = 0; settingsZone = 'cats'; paintSettings(); });
       cats.append(b);
     });
+    $('#settings-close').classList.toggle('focused', settingsZone === 'back');
     $('#settings-pane-title').textContent = SETTINGS_CATS[settingsCat].name;
     $('#settings-pane-note').textContent = SETTINGS_CATS[settingsCat].note;
     $('#settings-system').textContent = osInfo
@@ -2482,9 +2754,13 @@
   }
   function moveSettings(dx, dy) {
     const beforeSettings = [settingsZone, settingsCat, settingsRow, settingsAction].join(':');
-    if (settingsZone === 'cats') {
+    if (settingsZone === 'back') {
+      if (dx < 0) { playSystemSound('back'); closeOverlay(); return; }
+      if (dx > 0 || dy > 0) settingsZone = 'cats';
+    } else if (settingsZone === 'cats') {
       if (dy) { settingsCat = clamp(settingsCat + dy, 0, SETTINGS_CATS.length - 1); settingsRow = 0; settingsAction = 0; }
       if (dx > 0) settingsZone = 'rows';
+      else if (dx < 0) settingsZone = 'back';
     } else {
       const rows = settingsRows();
       if (dy) { settingsRow = clamp(settingsRow + dy, 0, Math.max(0, rows.length - 1)); settingsAction = 0; }
@@ -2641,7 +2917,6 @@
   let ccPanel = null;
   function ccCards() {
     const t = trophyData();
-    const unlocked = t.defs.filter(x => x.unlocked).length;
     const recent = t.playedGames.slice().sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0];
     const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
     const st = osInfo?.storage;
@@ -2649,7 +2924,7 @@
       ['Actividad', recent ? recent.title : 'Sin actividad todavía',
         recent ? 'Continuar jugando' : 'Inicia un juego y aparecerá aquí',
         () => { closeOverlay(); if (recent) launchGame(recent); else { sel = LIB; zone = 'library'; render(); } }],
-      ['Trofeos', unlocked + ' de ' + t.defs.length, 'Nivel ' + (1 + Math.floor(t.points / 100)) + ' · ' + t.points + ' puntos',
+      ['Trofeos', t.total ? t.unlocked + ' de ' + t.total + ' logros' : 'Sin logros todavía', platformAchText(t),
         () => { closeOverlay(); openProfile('trofeos'); }],
       ['Almacenamiento', st ? fmtGB(st.free) + ' libres' : 'Calculando…',
         st ? 'de ' + fmtGB(st.total) + ' en esta PC' : 'Espacio en esta PC',
@@ -2709,11 +2984,10 @@
     panel.className = ccPanel === 'sound' ? 'cc-panel side-right' : 'cc-panel side-left';
     if (ccPanel === 'notifications') {
       const t = trophyData();
-      const unlocked = t.defs.filter(x => x.unlocked).length;
       const pads = [...(navigator.getGamepads() || [])].filter(g => g && g.connected);
       panel.append(el('h3', '', 'Notificaciones'));
       const notes = [
-        ['Trofeos locales', unlocked + ' de ' + t.defs.length + ' conseguidos'],
+        ['Logros', t.total ? t.unlocked + ' de ' + t.total + ' conseguidos' : 'Conecta tus cuentas para verlos'],
         ['Biblioteca', t.installed + ' juegos instalados listos'],
         ['Mando', pads.length ? 'Conectado' : 'Sin mando conectado'],
         ['Conexión', osInfo ? (osInfo.online ? 'En línea' : 'Sin conexión') : 'Comprobando…']
@@ -2898,7 +3172,7 @@
         e.preventDefault(); e.target.blur(); overlayIdx = Math.min(1, overlayFocus.length - 1); paintOverlayFocus();
       } else if (k === 'Enter') {
         e.preventDefault();
-        if (overlay === 'profile') $('#profile-save').click();
+        if (overlay === 'edit-profile') $('#ep-save').click();
         else if (overlay === 'gameform') $('#gf-save').click();
         else if (overlay === 'search') document.querySelector('#search-results .search-card-item')?.click();
         else if (e.target.id === 'lib-search') {
@@ -2952,10 +3226,14 @@
         if (!b(0) && !b(1)) suppressAcceptUntilRelease = false;
         else { requestAnimationFrame(poll); return; }
       }
-      pulse('l', b(14) || axis(0) < -.5, () => nav(-1, 0));
-      pulse('r', b(15) || axis(0) > .5, () => nav(1, 0));
-      pulse('u', b(12) || axis(1) < -.5, () => nav(0, -1));
-      pulse('d', b(13) || axis(1) > .5, () => nav(0, 1));
+      // Stick izquierdo por eje dominante: empujar de lado no debe
+      // disparar también arriba/abajo (y al revés).
+      const stickX = Math.abs(axis(0)) > Math.abs(axis(1)) ? axis(0) : 0;
+      const stickY = Math.abs(axis(1)) >= Math.abs(axis(0)) ? axis(1) : 0;
+      pulse('l', b(14) || stickX < -.5, () => nav(-1, 0));
+      pulse('r', b(15) || stickX > .5, () => nav(1, 0));
+      pulse('u', b(12) || stickY < -.5, () => nav(0, -1));
+      pulse('d', b(13) || stickY > .5, () => nav(0, 1));
       pulse('guide', b(16), () => window.api.showOverlay({ kind: 'launcher' }), false);
       pulse('a', b(0), ok, false);
       // B: toque para volver dentro de la navegación; mantener para
@@ -2970,7 +3248,7 @@
       } else if (!b(1)) held.b = null;
       pulse('y', b(3), () => {
         if (overlay === 'osk') pressKeyboardKey('⌫');
-        else if (overlay === 'search') openKeyboard($('#search-input'), 'Buscar juegos, apps y más');
+        else if (overlay === 'search') { overlayIdx = 0; paintOverlayFocus(); }
         else openSearch();
       }, false);
       pulse('x', b(2), () => {

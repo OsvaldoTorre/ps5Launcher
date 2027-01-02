@@ -1259,3 +1259,52 @@ body.controller-active,body.controller-active *{cursor:none!important}
 #local-media-preview p{margin-top:8px}
 .osk-actions .pillbtn.primary{background:rgba(255,255,255,.16);color:#fff}
 .osk-actions .pillbtn.primary.focused{background:#f4f4f6;color:#111}
+
+/* Barra de Buscar y regresar seleccionados con mando */
+.search-pill:has(#search-input.focused){box-shadow:0 0 0 2px #fff}
+.ico.back.focused{outline:2px solid rgba(255,255,255,.95);outline-offset:3px;border-radius:50%;background:rgba(255,255,255,.2)}
+
+/* Ventana del juego: logros reales de la plataforma */
+#game-detail{position:absolute;inset:0;z-index:26;overflow:hidden;background:#070a12}
+#game-detail[hidden]{display:none!important}
+#gd-bg{position:absolute;inset:0;background-size:cover;background-position:center;opacity:.55}
+.gd-scroll{position:relative;height:100%;overflow-y:auto;padding:38px 64px 60px}
+.gd-head{display:flex;gap:30px;align-items:flex-start}
+#gd-cover{width:150px;height:200px;object-fit:cover;border-radius:12px;box-shadow:0 18px 44px rgba(0,0,0,.55)}
+.gd-id h2{font-size:44px;font-weight:300;margin:0 0 8px}
+#gd-meta{color:#c9ccd2;margin:0 0 18px}
+#gd-owners{display:flex;gap:12px;margin:30px 0 6px;flex-wrap:wrap}
+.gd-owner{padding:10px 18px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff}
+.gd-owner.active{background:#fff;color:#0b0e16}
+.gd-owner.focused{box-shadow:0 0 0 2px #fff}
+.gd-h3{font-size:26px;font-weight:300;margin:26px 0 6px}
+#gd-ach-status{color:#c9ccd2;margin:0 0 16px}
+#gd-achievements{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.gd-ach{display:flex;gap:16px;align-items:center;padding:14px 18px;border-radius:12px;background:rgba(10,14,24,.72);text-align:left;color:#fff;width:100%}
+.gd-ach.locked{opacity:.55}
+.gd-ach.focused{box-shadow:0 0 0 2px #fff}
+.gd-ach img{width:56px;height:56px;border-radius:8px;object-fit:cover;flex:none}
+.gd-ach .ach-glyph{width:56px;height:56px;flex:none;display:grid;place-items:center;font-size:26px;border-radius:8px;background:rgba(255,255,255,.1)}
+.gd-ach-name{font-size:17px}
+.gd-ach-desc{color:#aeb2b9;font-size:14px;margin-top:2px}
+.gd-ach-meta{margin-left:auto;color:#9cf3c4;font-size:13px;white-space:nowrap}
+.gd-ach.locked .gd-ach-meta{color:#aeb2b9}
+/* Editar perfil (desde Configuración) */
+.ep-head{display:flex;align-items:center;gap:14px}
+.ep-h3{font-weight:400;margin:20px 0 4px}
+#profile-name{font-size:40px;font-weight:300;margin:0}
+
+/* Media local: foco bien visible y portadas con el estilo del launcher */
+.local-media-item.focused,.local-media-card.focused{
+  outline:3px solid #fff;outline-offset:2px;z-index:2;
+  transform:translateY(-3px) scale(1.03);
+  box-shadow:0 0 0 5px rgba(255,255,255,.28),0 18px 40px rgba(0,0,0,.6)}
+.local-media-cover{position:absolute;inset:0;display:grid;place-items:center}
+.local-media-play{position:absolute;inset:0;display:grid;place-items:center;
+  font-size:44px;color:#fff;text-shadow:0 4px 18px rgba(0,0,0,.75);pointer-events:none}
+.local-media-item .local-media-glyph{position:static;font-size:64px}
+#game-menu-list{display:grid;gap:10px;margin-top:18px}
+.fav-badge{position:absolute;top:6px;right:8px;color:#ff4d6d;font-size:17px;
+  text-shadow:0 2px 8px rgba(0,0,0,.8);pointer-events:none}
+.owner-choice-btn.focused{background:rgba(255,255,255,.24);
+  box-shadow:0 0 0 2.5px #fff,0 10px 28px rgba(0,0,0,.5);transform:translateY(-1px)}

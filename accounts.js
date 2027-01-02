@@ -238,6 +238,8 @@ function ownerOf(account, game) {
   return {
     accountKey: account.key, accountName: account.accountName || '',
     store: game.store, externalId: game.externalId || '',
+    achievements: game.achievements || null,
+    namespace: game.namespace || '', catalogItemId: game.catalogItemId || '',
     uri: game.uri || '', installUri: game.installUri || ''
   };
 }
@@ -405,29 +407,60 @@ function steamGame(appid, title, playtimeMinutes) {
     playtimeMinutes: Number(playtimeMinutes) || 0
   };
 }
-async function steamAchievements(a) {
-  // Logros del juego más jugado: conteo real, sin inventar totales de cuenta.
-  const top = [...a.games].sort((x, y) => y.playtimeMinutes - x.playtimeMinutes)[0];
-  if (!top) return null;
+async function steamGameAchievements(a, game) {
   if (a.secrets.apiKey) {
-    const data = await fetchJson('https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v0001/?' + form({
-      key: a.secrets.apiKey, steamid: a.externalId, appid: top.externalId, format: 'json'
-    }));
-    const list = data.playerstats?.achievements || [];
-    if (!list.length) return null;
-    const unlocked = list.filter(x => x.achieved).length;
-    top.achievements = { unlocked, total: list.length };
-    return { unlocked, total: list.length, game: top.title };
+    const [player, schema] = await Promise.all([
+      fetchJson('https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v0001/?' + form({
+        key: a.secrets.apiKey, steamid: a.externalId, appid: game.externalId, format: 'json', l: 'spanish'
+      })),
+      fetchJson('https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?' + form({
+        key: a.secrets.apiKey, appid: game.externalId, format: 'json', l: 'spanish'
+      })).catch(() => null)
+    ]);
+    const defs = new Map((schema?.game?.availableGameStats?.achievements || [])
+      .map(d => [d.name, d]));
+    return (player.playerstats?.achievements || []).map(x => {
+      const d = defs.get(x.apiname) || {};
+      return {
+        name: x.name || d.displayName || x.apiname,
+        desc: x.description || d.description || '',
+        icon: x.achieved ? (d.icon || '') : (d.icongray || d.icon || ''),
+        unlocked: !!x.achieved,
+        unlockedAt: x.unlocktime ? x.unlocktime * 1000 : 0
+      };
+    });
   }
-  const res = await fetch(`https://steamcommunity.com/profiles/${a.externalId}/stats/${top.externalId}/?xml=1`, {
-    signal: AbortSignal.timeout(20000)
+  const res = await fetch(`https://steamcommunity.com/profiles/${a.externalId}/stats/${game.externalId}/?xml=1&l=spanish`, {
+    headers: { 'Accept-Language': 'es' }, signal: AbortSignal.timeout(20000)
   });
   const xml = await res.text();
-  const total = (xml.match(/<achievement /g) || []).length;
-  const unlocked = (xml.match(/<achievement closed="1"/g) || []).length;
-  if (!total) return null;
-  top.achievements = { unlocked, total };
-  return { unlocked, total, game: top.title };
+  const clean = v => String(v || '').replace(/<!\[CDATA\[|\]\]>/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&').trim();
+  const pick = (block, tag) => clean((block.match(new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>')) || [])[1]);
+  return [...xml.matchAll(/<achievement closed="(\d)"[^>]*>([\s\S]*?)<\/achievement>/g)]
+    .map(m => ({
+      name: pick(m[2], 'name'),
+      desc: pick(m[2], 'description'),
+      icon: pick(m[2], m[1] === '1' ? 'iconClosed' : 'iconOpen'),
+      unlocked: m[1] === '1',
+      unlockedAt: Number(pick(m[2], 'unlockTimestamp')) * 1000 || 0
+    })).filter(x => x.name);
+}
+async function steamAchievements(a) {
+  // Logros reales de los juegos más jugados; el resto se trae al abrir
+  // cada juego en el launcher. Sin inventar totales de cuenta.
+  const top = [...a.games].sort((x, y) => y.playtimeMinutes - x.playtimeMinutes).slice(0, 10);
+  await Promise.all(top.map(async g => {
+    const list = await steamGameAchievements(a, g).catch(() => null);
+    if (list?.length) g.achievements = { unlocked: list.filter(x => x.unlocked).length, total: list.length };
+  }));
+  const known = a.games.filter(g => g.achievements?.total);
+  if (!known.length) return null;
+  return {
+    unlocked: known.reduce((n, g) => n + g.achievements.unlocked, 0),
+    total: known.reduce((n, g) => n + g.achievements.total, 0)
+  };
 }
 
 // ---------- Epic Games (OAuth oficial con credenciales del dueño) ----------
@@ -480,6 +513,7 @@ async function syncEpic(a) {
       const appName = r.appName || '';
       games.push({
         id: 'epic-' + appName, externalId: appName, store: 'epic', title,
+        namespace: r.namespace || '', catalogItemId: r.catalogItemId || '',
         installed: false, fromAccount: true, cover: tall, hero: wide,
         uri: `com.epicgames.launcher://apps/${encodeURIComponent(r.namespace || '')}%3A${encodeURIComponent(r.catalogItemId || '')}%3A${encodeURIComponent(appName)}?action=launch&silent=true`,
         installUri: `com.epicgames.launcher://apps/${encodeURIComponent(r.namespace || '')}%3A${encodeURIComponent(r.catalogItemId || '')}%3A${encodeURIComponent(appName)}?action=install&silent=true`
@@ -549,17 +583,31 @@ async function syncGog(a) {
   a.games = games;
   a.achievements = await gogAchievements(a, headers).catch(() => null);
 }
-async function gogAchievements(a, headers) {
-  const first = a.games[0];
-  if (!first || !a.externalId) return null;
+async function gogGameAchievements(a, game, headers) {
   const data = await fetchJson(
-    `https://gameplay.gog.com/clients/${encodeURIComponent(first.externalId)}/users/${encodeURIComponent(a.externalId)}/achievements`,
+    `https://gameplay.gog.com/clients/${encodeURIComponent(game.externalId)}/users/${encodeURIComponent(a.externalId)}/achievements`,
     { headers });
   const list = data.items || data.achievements || [];
-  if (!list.length) return null;
-  const unlocked = list.filter(x => x.date_unlocked || x.unlocked).length;
-  first.achievements = { unlocked, total: list.length };
-  return { unlocked, total: list.length, game: first.title };
+  return list.map(x => ({
+    name: x.name || x.title || x.achievement_name || x.key || x.achievement_key || 'Logro',
+    desc: x.description || x.desc || '',
+    icon: x.image_url || x.icon || x.image || '',
+    unlocked: !!(x.date_unlocked || x.unlocked),
+    unlockedAt: x.date_unlocked ? Date.parse(x.date_unlocked) || 0 : 0
+  }));
+}
+async function gogAchievements(a, headers) {
+  if (!a.externalId) return null;
+  await Promise.all(a.games.slice(0, 10).map(async g => {
+    const list = await gogGameAchievements(a, g, headers).catch(() => null);
+    if (list?.length) g.achievements = { unlocked: list.filter(x => x.unlocked).length, total: list.length };
+  }));
+  const known = a.games.filter(g => g.achievements?.total);
+  if (!known.length) return null;
+  return {
+    unlocked: known.reduce((n, g) => n + g.achievements.unlocked, 0),
+    total: known.reduce((n, g) => n + g.achievements.total, 0)
+  };
 }
 
 // ---------- Xbox (Microsoft OAuth + XSTS; biblioteca y logros) ----------
@@ -682,11 +730,70 @@ function mergeAccount(keep, source) {
   return keep;
 }
 
+// Logros reales de un juego concreto, para su ventana en el launcher.
+async function gameAchievements(store, externalId, accountKey, extra = {}) {
+  const a = findAccount(store, accountKey);
+  if (!a || !isConnected(a)) return { ok: false, error: PLATFORMS[store].name + ' no está conectado.' };
+  const platform = readAll()[store];
+  if (platform.secrets.clientId) a.secrets.clientId = platform.secrets.clientId;
+  if (platform.secrets.clientSecret) a.secrets.clientSecret = platform.secrets.clientSecret;
+  const game = a.games.find(g => String(g.externalId) === String(externalId)) ||
+    { externalId: String(externalId), namespace: extra.namespace || '', catalogItemId: extra.catalogItemId || '' };
+  try {
+    let list = [];
+    if (store === 'steam') list = await steamGameAchievements(a, game);
+    else if (store === 'gog') {
+      if (a.tokenExpiresAt && Date.now() > a.tokenExpiresAt - 60000 && a.secrets.refreshToken)
+        await gogToken(a, { grant_type: 'refresh_token', refresh_token: a.secrets.refreshToken });
+      list = await gogGameAchievements(a, game, { Authorization: 'Bearer ' + a.secrets.accessToken });
+    } else if (store === 'xbox') {
+      const headers = await xboxAuth(a);
+      const data = await fetchJson(
+        `https://achievements.xboxlive.com/users/xuid(${encodeURIComponent(a.externalId)})/achievements?titleId=${encodeURIComponent(externalId)}`,
+        { headers });
+      list = (data.achievements || []).map(x => ({
+        name: x.name || 'Logro',
+        desc: x.progressState === 'Achieved' ? (x.description || '') : (x.lockedDescription || x.description || ''),
+        icon: x.mediaAssets?.[0]?.url || '',
+        unlocked: x.progressState === 'Achieved',
+        unlockedAt: x.progression?.timeUnlocked ? Date.parse(x.progression.timeUnlocked) || 0 : 0,
+        gamerscore: (x.rewards || []).find(r => r.type === 'Gamerscore')?.value || 0
+      }));
+    } else if (store === 'epic') {
+      if (a.tokenExpiresAt && Date.now() > a.tokenExpiresAt - 60000 && a.secrets.refreshToken)
+        await epicToken(a, { grant_type: 'refresh_token', refresh_token: a.secrets.refreshToken, token_type: 'eg1' });
+      const sandbox = game.namespace || extra.namespace || '';
+      if (!sandbox) throw new Error('Epic no entregó el identificador de logros de este juego. Sincroniza tu cuenta de Epic e inténtalo de nuevo.');
+      const data = await fetchJson(
+        `https://api.epicgames.dev/epic/achievements/v1/public/accounts/${encodeURIComponent(a.externalId)}/product/${encodeURIComponent(sandbox)}/sandbox/${encodeURIComponent(sandbox)}`,
+        { headers: { Authorization: 'Bearer ' + a.secrets.accessToken } });
+      const items = data.achievements || data.items || (Array.isArray(data) ? data : []);
+      list = items.map(x => ({
+        name: x.name || x.displayName || x.achievementName || x.achievementId || 'Logro',
+        desc: x.description || x.lockedDescription || x.unlockedDescription || '',
+        icon: x.icon || x.unlockedIcon || x.lockedIcon || '',
+        unlocked: !!(x.unlocked || x.progressState === 'Achieved' || x.unlockTime),
+        unlockedAt: x.unlockTime ? Date.parse(x.unlockTime) || 0 : 0
+      }));
+    }
+    list.sort((x, y) => Number(y.unlocked) - Number(x.unlocked) || (y.unlockedAt || 0) - (x.unlockedAt || 0));
+    const summary = { unlocked: list.filter(x => x.unlocked).length, total: list.length };
+    const stored = a.games.find(g => String(g.externalId) === String(externalId));
+    if (stored && list.length) { stored.achievements = summary; tagGames(a); saveAll(); }
+    return { ok: true, achievements: list, summary };
+  } catch (err) {
+    return { ok: false, error: 'No se pudieron traer los logros de ' + PLATFORMS[store].name + ': ' + (err.message || err) };
+  }
+}
+
 function register(ipcMain, { userData, getParent, onLibraryChanged, onDisconnectAccount, activeUser, migrationUser }) {
   userDataDir = userData;
   if (migrationUser) migrationUserId = String(migrationUser);
   if (activeUser) activeUserId = String(activeUser);
   ipcMain.handle('accounts:get', () => publicState());
+  ipcMain.handle('accounts:game-achievements', (_e, store, externalId, accountKey, extra) =>
+    PLATFORMS[store] ? gameAchievements(store, externalId, accountKey, extra || {})
+      : { ok: false, error: 'Plataforma no válida.' });
   ipcMain.handle('accounts:save-credentials', (_e, id, creds, accountKey) => {
     if (!PLATFORMS[id]) return { ok: false, error: 'Plataforma no válida.' };
     const platform = readAll()[id];

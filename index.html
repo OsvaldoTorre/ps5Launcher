@@ -158,14 +158,13 @@
   <section id="profile" aria-label="Perfil y trofeos" hidden>
     <div class="profile-scroll">
       <div class="profile-head">
-        <button class="profile-avatar" id="profile-avatar-btn" aria-label="Cambiar avatar">
+        <button class="ico back" id="profile-close" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+        <div class="profile-avatar" aria-hidden="true">
           <img id="profile-avatar-big" src="assets/avatar.png" alt="">
-          <span>Cambiar</span>
-        </button>
+        </div>
         <div class="profile-id">
           <div class="profile-name-row">
-            <input id="profile-name" maxlength="40" aria-label="Nombre del perfil">
-            <button id="profile-save" class="pillbtn">Guardar</button>
+            <h2 id="profile-name"></h2>
           </div>
           <div class="profile-level">
             <span id="profile-level-label">Nivel 1</span>
@@ -173,7 +172,6 @@
             <span id="profile-points"></span>
           </div>
         </div>
-        <button id="profile-close" class="pillbtn">Volver</button>
       </div>
       <nav class="profile-tabs" aria-label="Secciones del perfil">
         <button class="profile-tab active" data-ptab="resumen">Resumen</button>
@@ -182,9 +180,6 @@
       </nav>
       <div class="profile-pane" data-ppane="resumen">
         <div id="profile-stats" class="profile-cards"></div>
-        <h2 class="profile-h2">Elige tu avatar</h2>
-        <div id="avatar-picker" aria-label="Avatares para elegir"></div>
-        <p class="profile-note">O toca tu foto para subir una imagen tuya.</p>
         <h2 class="profile-h2">Usuarios</h2>
         <p class="profile-note">Cada usuario tiene su perfil, trofeos, biblioteca y cuentas de plataforma separadas.</p>
         <div class="profile-user-actions">
@@ -200,8 +195,8 @@
       <div class="profile-pane" data-ppane="trofeos" hidden>
         <div id="trophy-summary"></div>
         <div id="trophy-cards" aria-label="Tarjetas de trofeos"></div>
-        <h2 class="profile-h2">Trofeos locales</h2>
-        <p class="profile-note">Se ganan con lo que el launcher registra en esta PC: inicios de juego y tu biblioteca. No son trofeos de PlayStation ni de las tiendas.</p>
+        <h2 class="profile-h2">Logros por juego</h2>
+        <p class="profile-note">Logros reales de tus plataformas enlazadas. Toca un juego para ver todos sus logros.</p>
         <div id="trophy-grid"></div>
       </div>
     </div>
@@ -258,6 +253,16 @@
     </div>
   </div>
 
+  <div id="game-menu" class="modal" hidden>
+    <div class="modal-card small" role="dialog" aria-modal="true" aria-labelledby="game-menu-title">
+      <h2 id="game-menu-title">Opciones</h2>
+      <p id="game-menu-text" class="profile-note"></p>
+      <div id="game-menu-list"></div>
+      <div class="modal-actions">
+        <button id="game-menu-cancel" class="pillbtn">Cerrar</button>
+      </div>
+    </div>
+  </div>
   <div id="owner-choice" class="modal" hidden>
     <div class="modal-card small" role="dialog" aria-modal="true" aria-labelledby="owner-choice-title">
       <h2 id="owner-choice-title">¿Con qué cuenta jugar?</h2>
@@ -276,6 +281,44 @@
       <div class="modal-actions">
         <button id="confirm-cancel" class="pillbtn">Cancelar</button>
         <button id="confirm-ok" class="pillbtn danger">Quitar</button>
+      </div>
+    </div>
+  </div>
+
+  <section id="game-detail" aria-label="Ventana del juego" hidden>
+    <div id="gd-bg"></div>
+    <div class="detail-shade"></div>
+    <div class="gd-scroll">
+      <div class="gd-head">
+        <button class="ico back" id="gd-back" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+        <img id="gd-cover" alt="">
+        <div class="gd-id">
+          <h2 id="gd-title"></h2>
+          <p id="gd-meta"></p>
+          <div class="detail-actions">
+            <button class="btn play" id="gd-play">Jugar</button>
+          </div>
+        </div>
+      </div>
+      <div id="gd-owners" aria-label="Plataforma"></div>
+      <h3 class="gd-h3">Logros</h3>
+      <p id="gd-ach-status" role="status"></p>
+      <div id="gd-achievements"></div>
+    </div>
+  </section>
+
+  <div id="edit-profile" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="ep-title">
+      <div class="ep-head">
+        <button class="ico back" id="ep-back" aria-label="Volver"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+        <h2 id="ep-title">Editar perfil</h2>
+      </div>
+      <label>Nombre<input id="ep-name" maxlength="40" aria-label="Nombre del perfil"></label>
+      <h3 class="ep-h3">Avatar</h3>
+      <div id="avatar-picker" aria-label="Avatares para elegir"></div>
+      <div class="modal-actions">
+        <button id="ep-photo" class="pillbtn">Subir foto</button>
+        <button id="ep-save" class="pillbtn primary">Guardar</button>
       </div>
     </div>
   </div>
